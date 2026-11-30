@@ -3252,6 +3252,11 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                     svga->force_dword_mode = !!(val & 0x08);
                     break;
 
+                case 0x36:
+                    val = (val & 0xfc) | (old & 0x03);
+                    svga->crtc[svga->crtcreg] = val;
+                    break;
+
                 case 0x40:
                     s3->enable_8514 = val & 0x01;
                     s3_log("Enable 8514/A functions=%02x.\n", val & 0x01);
