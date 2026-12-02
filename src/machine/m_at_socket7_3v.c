@@ -1606,10 +1606,10 @@ machine_at_presario9600_init(const machine_t *model)
     pci_init(PCI_CONFIG_TYPE_1);
     pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
     pci_register_slot(0x01, PCI_CARD_SOUTHBRIDGE, 0, 0, 0, 0);
-    pci_register_slot(0x02, PCI_CARD_VIDEO,       1, 0, 0, 0);
+    pci_register_slot(0x02, PCI_CARD_VIDEO,       0, 0, 0, 0);
     pci_register_slot(0x04, PCI_CARD_NORMAL,      4, 0, 4, 0);
     pci_register_slot(0x05, PCI_CARD_NORMAL,      1, 3, 1, 3);
-    pci_register_slot(0x14, PCI_CARD_IDE,         4, 0, 0, 0);
+    pci_register_slot(0x14, PCI_CARD_IDE,         2, 0, 0, 0);
     device_add(&opti55x_device);
     device_add_params(&fdc37c93x_device, (void *) (FDC37XXX1 | FDC37C93X_NORMAL));
     device_add(&amd_flash_29f010a_device);
