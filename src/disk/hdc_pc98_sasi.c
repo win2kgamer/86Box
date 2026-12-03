@@ -30,8 +30,10 @@
 #include <86box/device.h>
 #include <86box/dma.h>
 #include <86box/hdd.h>
+#include <86box/indicator.h>
 #include <86box/io.h>
 #include <86box/mem.h>
+#include <86box/pc98_bios_patch.h>
 #include <86box/pc98_log.h>
 #include <86box/pc98_rom.h>
 #include <86box/pc98_sasi.h>
@@ -45,7 +47,7 @@ static void sasi_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)))
 static void
 sasi_log(const char *fmt, ...)
 {
-#if PC98_LOG_ENABLED || (defined(ENABLE_PC98_SASI_LOG) && ENABLE_PC98_SASI_LOG)
+#if PC98_LOG_ENABLED
     va_list ap;
     va_start(ap, fmt);
     pclog_ex(fmt, ap);
@@ -155,7 +157,7 @@ sasi_read_cb(void *priv, unsigned unit, uint32_t lba, uint32_t count,
 {
     pc98_sasi_dev_t *dev = (pc98_sasi_dev_t *) priv;
 
-    ui_sb_update_icon(SB_SASI, 1);
+    indicator_set(IND_HDD, HDD_BUS_SASI, IND_READ, 1);
 
     if (unit >= PC98_SASI_MAX_UNITS || !count || count > PC98_SASI_BUF_BLOCKS || lba >= dev->unit_backing_blocks[unit] || count > dev->unit_backing_blocks[unit] - lba)
         return 0;
@@ -177,7 +179,7 @@ sasi_write_cb(void *priv, unsigned unit, uint32_t lba, uint32_t count,
 {
     pc98_sasi_dev_t *dev = (pc98_sasi_dev_t *) priv;
 
-    ui_sb_update_icon_write(SB_SASI, 1);
+    indicator_set(IND_HDD, HDD_BUS_SASI, IND_WRITE, 1);
 
     if (unit >= PC98_SASI_MAX_UNITS || !count || count > PC98_SASI_BUF_BLOCKS || lba >= dev->unit_backing_blocks[unit] || count > dev->unit_backing_blocks[unit] - lba)
         return 0;
@@ -619,6 +621,10 @@ pc98_sasi_dev_init(UNUSED(const device_t *info))
     sasi_log("[PC98] SASI: %s mapped at %05Xh; DMA channel 0\n", rom_path,
           (unsigned) dev->rom_addr);
 
+    if (pc98_bios_patch_sasi(dev->bios->rom, PC98_SASI_ROM_SIZE,
+                            device_get_config_int("freedos_compat")) == PC98_BIOS_PATCH_UNSUPPORTED)
+        sasi_log("[PC98] SASI: compatibility fixes do not recognize this BIOS revision\n");
+
     io_sethandler(PC98_SASI_PORT_DATA, 1, sasi_in, NULL, NULL, sasi_out, NULL,
                   NULL, dev);
     io_sethandler(PC98_SASI_PORT_CTRL, 1, sasi_in, NULL, NULL, sasi_out, NULL,
@@ -669,6 +675,12 @@ pc98_sasi_available(void)
 
 static const device_config_t pc98_sasi_config[] = {
     // clang-format off
+    {
+        .name           = "freedos_compat",
+        .description    = "FreeDOS(98) boot compatibility",
+        .type           = CONFIG_BINARY,
+        .default_int    = 1,
+    },
     {
         .name           = "unit0_profile",
         .description    = "Unit 0 drive type switches",

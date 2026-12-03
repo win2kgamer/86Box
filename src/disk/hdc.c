@@ -28,11 +28,9 @@
 #include <86box/hdc_ide.h>
 #include <86box/hdd.h>
 #include <86box/lpt.h>
+#include <86box/pc98_sasi.h>
 
 int hdc_current[HDC_MAX] = { 0, 0 };
-
-/* NEC PC-9801-27 SASI interface. */
-extern const device_t pc98_sasi_device;
 
 int hdc_onboard_enabled  = 1;
 
@@ -63,8 +61,6 @@ static const struct {
     // clang-format off
     { &device_none                          },
     { &device_internal                      },
-    /* NEC C-BUS, added by the PC-9801VX integration. */
-    { &pc98_sasi_device,                  HDD_BUS_SASI },
     /* ISA */
     { &xtide_acculogic_device               },
     { &st506_xt_dtc5150x_device,          HDD_BUS_MFM  },
@@ -93,6 +89,8 @@ static const struct {
     { &ide_qua_device                       },
     { &st506_at_wd1003_device,            HDD_BUS_MFM  },
     { &esdi_at_wd1007vse1_device,         HDD_BUS_ESDI },
+    /* C-BUS */
+    { &pc98_sasi_device,                  HDD_BUS_SASI },
     /* MCA */
     { &esdi_ps2_device,                   HDD_BUS_ESDI },
     { &st506_ps2_device,                  HDD_BUS_MFM  },  
@@ -140,7 +138,8 @@ hdc_reset(void)
         hdc_log("HDC %i: reset(current=%d, internal=%d)\n", i,
                 hdc_current[i], hdc_current[i] == HDC_INTERNAL);
 
-        /* If we have a valid controller, add its device. */
+        /* Install controllers selected in settings. A SASI disk entry alone
+           leaves the PC-9801-27 slot empty. */
         if (hdc_current[i] > HDC_INTERNAL)
             device_add_inst(controllers[hdc_current[i]].device, i + 1);
     }

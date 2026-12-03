@@ -43,7 +43,6 @@
 #include <86box/pc98_i8251.h>
 #include <86box/pc98_log.h>
 #include <86box/pc98_mouse.h>
-#include <86box/pc98_sasi.h>
 #include <86box/plat.h>
 #include <86box/plat_unused.h>
 
@@ -97,8 +96,8 @@
 
 /* 640KB (2DD) interface control register, written at CCh. */
 #define PC98_FDC_640_RST  0x80u
-#define PC98_FDC_640_EAI1 0x40u /* EAI1:EAI0 = 10 enables attention interrupts */
-#define PC98_FDC_640_EAI0 0x20u
+#define PC98_FDC_640_FRY  0x40u /* force READY, latched only while AIE is set */
+#define PC98_FDC_640_AIE  0x20u /* attention interrupt enable: FRY write enable */
 #define PC98_FDC_640_DMAE 0x10u /* 0: DMA inhibited */
 #define PC98_FDC_640_MTON 0x08u /* motor control */
 #define PC98_FDC_640_TMSK 0x04u /* motor timer interrupt mask */
@@ -120,6 +119,14 @@
 #define PC98_FDC_MODE_SW31 0x04u /* read only: DIP SW3-1 */
 #define PC98_FDC_MODE_FDE  0x02u /* drive switch:    0 = 640KB, 1 = 1MB */
 #define PC98_FDC_MODE_PE   0x01u /* I/O port switch: 0 = 640KB, 1 = 1MB */
+
+#define PC98_VX_DSW3_DEFAULT 0x7eu
+
+enum {
+    PC98_FLOPPY_DENSITY_AUTO = 0,
+    PC98_FLOPPY_DENSITY_HD,
+    PC98_FLOPPY_DENSITY_DD
+};
 
 /* 86Box CPU core: 80286 software reset that leaves RAM and devices alone. */
 extern void softresetx86(void);
@@ -280,11 +287,11 @@ typedef struct pc98_mb_t {
     uint8_t dma_access_ctrl;
     uint8_t fdc_ctrl_1mb;
     uint8_t fdc_ctrl_640;
+    uint8_t fry_640; /* 640KB interface FRY latch */
     uint8_t fdc_mode;
     uint8_t motor_1mb;
     uint8_t motor_640;
     uint8_t motor_on;
-    uint8_t fdc_bank_1mb;
     /* The generic 86Box uPD765 has one mutable IRQ/DMA route, while a PC-98
      * exposes that one controller through two identities.  Media commands are
      * asynchronous, so once one identity starts such a command its physical
@@ -302,8 +309,7 @@ typedef struct pc98_mb_t {
     /* The VM/VX exposes one physical uPD765 through two I/O identities, but
      * the two identities terminate on different PIC inputs.  SEEK/RECALIBRATE
      * completions therefore have to remember which bank issued them; a single
-     * shared queue/timer lets a later CAh command steal a 92h completion and is
-     * exactly what deadlocked the PC-9801-27 SASI ROM at BIOS work byte 055Eh.
+     * shared queue/timer lets a later CAh command steal a 92h completion.
      *
      * Index 0 = 640KB (C8h/CAh/CCh, IRQ10)
      * Index 1 = 1MB   (90h/92h/94h, IRQ11) */
@@ -322,6 +328,9 @@ typedef struct pc98_mb_t {
     uint8_t    cmd_res_n[2];
     uint8_t    cmd_res_i[2];
     pc_timer_t seek_irq_timer[2];
+
+    uint8_t    ready_seen; /* READY per unit at the last poll */
+    pc_timer_t ready_poll_timer;
 
     /* SEEK and RECALIBRATE are completed by the PC-98 board wrapper rather
      * than by the generic 86Box FDC.  The generic core has only one pending
@@ -344,6 +353,7 @@ typedef struct pc98_mb_t {
     uint8_t    fdc_3mode_dev_sel;
     uint8_t    fdc_3mode_144[2];
     uint8_t    dsw3;
+    uint8_t    floppy_startup_density;
     uint8_t    nmi_ff;
     uint8_t    rtc_ctrl;
     pc98_rtc_t rtc;
@@ -1281,9 +1291,6 @@ dma_access_ctrl_out(uint16_t port, uint8_t val, void *priv)
 #endif
 }
 
-/* PC-9801VM/VX uses one uPD765 through two legacy I/O identities.  BEh
- * selects which identity is active; VX resets in 2HD mode (mode=3), so the
- * normal 90h/92h/94h interface uses slave-PIC IR3 and DMA channel 2. */
 extern void fdc_update_rates(fdc_t *fdc);
 
 static void
@@ -1355,6 +1362,32 @@ pc98_fdc_cmd_has_drivesel(uint8_t cmd)
     }
 }
 
+/* NEC PC-9800 Hardware Technical Databook §8.3. In fixed mode, SW3-2
+ * selects the address range. In automatic mode, BEh PORT EXC selects it. */
+static unsigned
+pc98_fdc_selected_bank(const pc98_mb_t *d)
+{
+    const unsigned dip = (d->dsw3 & 3u) << 2;
+
+    if (dip & PC98_FDC_MODE_SW31)
+        return !!(dip & PC98_FDC_MODE_SW32);
+    return !!(d->fdc_mode & PC98_FDC_MODE_PE);
+}
+
+static int
+pc98_fdc_prefers_1mb(const fdc_t *fdc)
+{
+    int has_drive = 0;
+
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (fdd_is_hd(fdc->fdd[unit]))
+            return 1;
+        has_drive |= !!fdd_get_type(fdc->fdd[unit]);
+    }
+
+    return !has_drive;
+}
+
 /* PC-9801VM/VX normal-mode floppy routing, from NEC/ASCII PC-9800
  * hardware documentation: the 1 MB interface uses slave IR3 (IRQ 11 in
  * 86Box's flattened numbering) and DMA channel 2; the 640 KB interface uses
@@ -1368,8 +1401,7 @@ pc98_fdc_cmd_has_drivesel(uint8_t cmd)
 static unsigned
 pc98_fdc_core_bank(const pc98_mb_t *d)
 {
-    return d->fdc_route_lock ? (unsigned) d->fdc_route_lock_bank
-                             : (unsigned) d->fdc_bank_1mb;
+    return d->fdc_route_lock ? d->fdc_route_lock_bank : pc98_fdc_selected_bank(d);
 }
 
 static void
@@ -1383,21 +1415,10 @@ pc98_fdc_apply_core_route(pc98_mb_t *d)
     fdc_set_dma_ch(d->fdc, bank ? 2 : 3);
 }
 
-static void
-pc98_fdc_route(pc98_mb_t *d, int port_1mb)
-{
-    /* Record which identity the guest most recently selected, but do not let
-     * that selection steal the physical IRQ/DMA lines from an asynchronous
-     * command which is already in flight on the other identity. */
-    d->fdc_bank_1mb = (uint8_t) !!port_1mb;
-    pc98_fdc_apply_core_route(d);
-}
-
 /* Switch register read back at 94h (1MB) or CCh (640KB).  TYP0/TYP1 describe
  * the installed drive pairs; the VX's internal pair is 1MB/640KB dual-mode and
- * there is no external pair.  Only the 640KB identity exposes READY.  The two
- * internal drives share that READY input, wired so either ready drive asserts
- * it; it is not an installed-drive or media-change bit. */
+ * there is no external pair. NEC documents reading CCh READY after selecting
+ * the unit with SENSE DRIVE STATUS (Hardware Technical Databook, §§8.2–8.3). */
 static uint8_t
 pc98_fdc_switch_value(pc98_mb_t *d, int port_640)
 {
@@ -1405,13 +1426,10 @@ pc98_fdc_switch_value(pc98_mb_t *d, int port_640)
 
     if (port_640) {
         v |= PC98_FDC_SW_640;
-        if (d && d->fdc) {
-            for (unsigned drive = 0; drive < 2u; drive++) {
-                if (fdd_is_ready(d->fdc->fdd[drive])) {
-                    v |= PC98_FDC_SW_RDY;
-                    break;
-                }
-            }
+        if (d->fdc) {
+            const int drive = real_drive(d->fdc, d->fdc->drive);
+            if (drive < 2 && fdd_is_ready(d->fdc->fdd[drive]))
+                v |= PC98_FDC_SW_RDY;
         }
     }
     return v;
@@ -1485,10 +1503,10 @@ pc98_fdc_unlock_route(pc98_mb_t *d)
     pc98_fdc_apply_dma_gate(d);
 
 #if PC98_LOG_ENABLED
+    const unsigned bank = pc98_fdc_core_bank(d);
     if (pc98_fdc_logged < 200u)
         pclog("[PC98] FDC route unlock: selected=%s -> IRQ%d/DMA%d\n",
-              d->fdc_bank_1mb ? "1MB/92h" : "640KB/CAh",
-              d->fdc_bank_1mb ? 11 : 10, d->fdc_bank_1mb ? 2 : 3);
+              bank ? "1MB/92h" : "640KB/CAh", bank ? 11 : 10, bank ? 2 : 3);
 #endif
 }
 
@@ -1549,9 +1567,9 @@ pc98_fdc_apply_ctrl(pc98_mb_t *d, uint8_t val,
         picintc((1u << 10) | (1u << 11));
     }
 
-    /* Select the bank before touching /RESET: releasing it can schedule the
+    /* Apply the selected route before touching /RESET: releasing it can schedule the
      * post-reset interrupt straight away, so routing afterwards is too late. */
-    pc98_fdc_route(d, !port_640);
+    pc98_fdc_apply_core_route(d);
     pc98_fdc_apply_dma_gate(d);
 
     if (was_in_reset == in_reset)
@@ -1568,16 +1586,12 @@ pc98_fdc_apply_ctrl(pc98_mb_t *d, uint8_t val,
 /* Concurrent seeks and the dual PC-98 FDC identities.
  *
  * A real uPD765 can have a seek/recalibrate outstanding for more than one
- * drive.  The PC-9801-27 SASI ROM relies on this during its own init: through
- * the 1MB identity it issues RECALIBRATE to drives 3,2,1,0, installs an IRQ11
- * handler which marks BIOS work byte 055Eh, and its second option-ROM entry
- * then waits forever for 055Eh == 0Fh.
+ * drive. Firmware can issue several commands before draining completions.
  *
  * The generic 86Box FDC has one pending seek status (`fintr` + ST0), and this
  * motherboard also used to have one *shared* delayed IRQ timer.  A following
  * CAh/640KB recalibrate therefore replaced the pending 92h/1MB timer and, when
- * it fired, used the now-current bank to raise IRQ10.  The 1MB handler never
- * ran and the SASI ROM deadlocked before it ever touched ports 80h/82h.
+ * it fired, used the now-current bank to raise IRQ10 instead of IRQ11.
  *
  * SEEK/RECALIBRATE are consequently owned by this board wrapper.  We apply the
  * mechanical position change synchronously and queue the two-byte SIS result
@@ -1681,6 +1695,59 @@ pc98_seek_irq_1mb_tick(void *priv)
         picint(1u << 11);
 }
 
+/* The uPD765 interrupts with ST0 IC=11 when a drive's READY changes (data
+ * sheet, Table 5). PC-98 has no disk change line, so this is how the disk
+ * BIOS sees a swap. FRY forces RDY, hiding changes. On the 640KB interface
+ * FRY is a latch that CCh loads only when AIE is also set (Technical Data
+ * Book, Hardware, pp. 208 and 218). */
+static uint8_t
+pc98_fdc_ready_lines(const pc98_mb_t *d)
+{
+    uint8_t ready = 0u;
+
+    for (unsigned unit = 0; unit < 4u; unit++) {
+        if (fdd_is_ready(d->fdc->fdd[unit]))
+            ready |= (uint8_t) (1u << unit);
+    }
+    return ready;
+}
+
+static void
+pc98_fdc_ready_poll(void *priv)
+{
+    pc98_mb_t *d = (pc98_mb_t *) priv;
+
+    timer_advance_u64(&d->ready_poll_timer, 1000ULL * TIMER_USEC);
+
+    if (!d->fdc)
+        return;
+
+    const uint8_t ready = pc98_fdc_ready_lines(d);
+
+    const unsigned bank    = pc98_fdc_selected_bank(d);
+    const int      enabled = bank ? !(d->fdc_ctrl_1mb & PC98_FDC_1MB_RDY) : !d->fry_640;
+
+    if (!(d->fdc->dor & 0x04u) || !enabled) {
+        d->ready_seen         = ready;
+        d->fdc->ready_dropped = 0u;
+        return;
+    }
+
+    /* Changes during a command are reported once the controller is idle. */
+    if (d->fdc_in_params || d->wrapper_seek_need || d->fdc_route_lock || d->cmd_res_n[bank] || (d->fdc->stat & 0x10u))
+        return;
+
+    /* A host swap ejects and inserts while paused, so READY may look
+     * unchanged; the removal hook records the drop. */
+    const uint8_t changed = (ready ^ d->ready_seen) | (d->fdc->ready_dropped & d->ready_seen);
+    for (unsigned unit = 0; unit < 4u; unit++) {
+        if (changed & (1u << unit))
+            pc98_fdc_queue_sis(d, bank, (uint8_t) (0xc0u | unit), (uint8_t) d->fdc->pcn[unit]);
+    }
+    d->ready_seen         = ready;
+    d->fdc->ready_dropped = 0u;
+}
+
 static void
 pc98_fdc_complete_seek(pc98_mb_t *d, unsigned bank)
 {
@@ -1710,7 +1777,6 @@ pc98_fdc_complete_seek(pc98_mb_t *d, unsigned bank)
         fdd_forced_seek(d->fdc->fdd[drive], delta);
     }
 
-    d->fdc->drive      = (uint8_t) drive;
     d->fdc->rw_drive   = (uint8_t) drive;
     d->fdc->head       = head;
     d->fdc->pcn[drive] = pcn;
@@ -2004,10 +2070,30 @@ pc98_fdc_report_transfer(pc98_mb_t *d)
 #endif
 }
 
+static int
+pc98_fdc_port_selected(const pc98_mb_t *d, uint16_t port)
+{
+    switch (port) {
+        case 0x90:
+        case 0x92:
+        case 0x94:
+            return pc98_fdc_selected_bank(d);
+        case 0xc8:
+        case 0xca:
+        case 0xcc:
+            return !pc98_fdc_selected_bank(d);
+        default:
+            return 1;
+    }
+}
+
 static uint8_t
 fdc_in(uint16_t port, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
+    if (!pc98_fdc_port_selected(d, port))
+        return 0xff;
+
     switch (port) {
         case 0x90:
         case 0xc8:
@@ -2023,7 +2109,7 @@ fdc_in(uint16_t port, void *priv)
                     return 0x90u;
                 /* A wrapper-owned seek is parameter-driven even though the generic
                  * core is idle.  Expose CB while its parameters are being accepted. */
-                if (d->wrapper_seek_need && d->fdc_bank_1mb == bank)
+                if (d->wrapper_seek_need)
                     return 0x90u;
                 return fdc_read(4, d->fdc);
             }
@@ -2103,6 +2189,8 @@ pc98_fdc_ctrl_write(pc98_mb_t *d, uint16_t port, uint8_t val)
     const int port_640 = (port == 0xccu);
     uint8_t  *slot     = port_640 ? &d->fdc_ctrl_640 : &d->fdc_ctrl_1mb;
     *slot              = val;
+    if (port_640 && (val & PC98_FDC_640_AIE))
+        d->fry_640 = !!(val & PC98_FDC_640_FRY);
     pc98_fdc_apply_ctrl(d, val, port_640);
 }
 
@@ -2110,6 +2198,9 @@ static void
 fdc_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
+    if (!pc98_fdc_port_selected(d, port))
+        return;
+
     switch (port) {
         case 0x92:
         case 0xca:
@@ -2151,7 +2242,6 @@ fdc_out(uint16_t port, uint8_t val, void *priv)
                         picintc(1u << (bank ? 11 : 10));
                     }
 
-                    pc98_fdc_route(d, bank != 0u);
                     pc98_fdc_apply_dma_gate(d);
                     if (bank)
                         d->motor_1mb = 1;
@@ -2162,9 +2252,9 @@ fdc_out(uint16_t port, uint8_t val, void *priv)
                     /* Generic media commands finish asynchronously.  Pin the shared
                      * 765's physical IRQ/DMA route to the identity which issued the
                      * command until its result phase is completely drained.  Without
-                     * this, a BEh switch, an opposite-bank control access, or the
-                     * PC-9801-27 SASI ROM probing 92h can retarget a CAh command from
-                     * DMA3/IRQ10 to DMA2/IRQ11 while the floppy image layer is still
+                     * this, a BEh switch or an opposite-bank control access can
+                     * retarget a CAh command from DMA3/IRQ10 to DMA2/IRQ11 while
+                     * the floppy image layer is still
                      * working.  READ ID is delayed until its drive parameter tells us
                      * whether the wrapper will synthesize NOT READY instead. */
                     if (d->fdc_cmd != 0x0au && pc98_fdc_cmd_owns_interrupt(d->fdc_cmd))
@@ -2222,6 +2312,7 @@ fdc_out(uint16_t port, uint8_t val, void *priv)
 
                     d->wrapper_readid_need = 0u;
                     d->fdc_in_params       = 0u;
+                    d->fdc->drive          = (uint8_t) drive;
 
                     pc98_fdc_density_for_drive(
                         d, !!(d->fdc_mode & PC98_FDC_MODE_FDE), drive);
@@ -2250,9 +2341,11 @@ fdc_out(uint16_t port, uint8_t val, void *priv)
                     /* Parameter byte for a wrapper-owned seek command.  The first
                      * parameter carries drive/head, so make the physical spindle mode
                      * follow that drive before any later media command uses it. */
-                    if (d->trace_cmd_n == 2u)
+                    if (d->trace_cmd_n == 2u) {
+                        d->fdc->drive = val & 3u;
                         pc98_fdc_density_for_drive(
-                            d, !!(d->fdc_mode & PC98_FDC_MODE_FDE), val & 3u);
+                            d, !!(d->fdc_mode & PC98_FDC_MODE_FDE), d->fdc->drive);
+                    }
                     d->wrapper_seek_need--;
                     if (!d->wrapper_seek_need) {
                         d->fdc_in_params = 0;
@@ -2304,7 +2397,8 @@ fdc_out(uint16_t port, uint8_t val, void *priv)
                 d->fdc_mode = new_mode;
                 if (old_1mb != new_1mb)
                     pc98_fdc_density(d, new_1mb);
-                pc98_fdc_route(d, !!(new_mode & PC98_FDC_MODE_PE));
+                pc98_fdc_apply_core_route(d);
+                pc98_fdc_apply_dma_gate(d);
                 return;
             }
         case 0x04be:
@@ -2396,9 +2490,15 @@ pc98_a20_enabled(void)
 static void
 pc98_sdip_translate(pc98_mb_t *d)
 {
+    const unsigned old_bank = pc98_fdc_selected_bank(d);
+
     d->dsw1 = d->sdip[0] | 1u;
     d->dsw2 = (d->sdip[1] & 0xefu) | ((d->sdip[3] & 0x20u) >> 1);
     d->dsw3 = ((d->sdip[2] & 3u) ^ 2u) | (d->sdip[2] & 0x7cu);
+    if (pc98_fdc_selected_bank(d) != old_bank) {
+        pc98_fdc_apply_core_route(d);
+        pc98_fdc_apply_dma_gate(d);
+    }
     if (d->video)
         d->video->graph_clock_fast = !(d->dsw2 & 0x80u);
 }
@@ -2696,15 +2796,25 @@ pc98_mb_reset(void *priv)
     if (d->fdc)
         fdc_write(2, 0x08u, d->fdc);
 
-    /* Reset leaves both control registers with RESET deasserted, and BEh
-     * selecting the 1MB port identity and 1MB drive mode, which is how a VX
-     * comes up. */
+    /* RESET is deasserted and the BEh mode latch starts at 00h
+     * (NEC PC-9800 Hardware Technical Databook, p. 217). */
     d->fdc_ctrl_1mb = d->fdc_ctrl_640 = 0;
+    /* The 640KB interface starts with attention interrupts off (Technical
+     * Data Book, BIOS, p. 274), so the FRY latch starts set. */
+    d->fry_640 = 1;
     /* Motors stay down until the firmware asks: see pc98_fdc_motor_update(). */
     d->motor_1mb = d->motor_640 = d->motor_on = 0;
     d->dmae_640                               = 1;
     pc98_fdc_forget_results(d);
-    d->fdc_mode          = PC98_FDC_MODE_FDE | PC98_FDC_MODE_PE;
+    /* SW3-2 selects the fixed bank or the firmware's startup density.
+     * The automatic preference follows the configured internal drives. */
+    if (d->model == PC98_MODEL_VX && d->fdc) {
+        const int density = d->floppy_startup_density;
+        const int one_mb  = density == PC98_FLOPPY_DENSITY_HD ||
+                            (density != PC98_FLOPPY_DENSITY_DD && pc98_fdc_prefers_1mb(d->fdc));
+        d->dsw3 = (d->dsw3 & ~2u) | (one_mb << 1);
+    }
+    d->fdc_mode          = 0;
     d->fdc_3mode_dev_sel = 2;
     d->fdc_3mode_144[0]  = 0;
     d->fdc_3mode_144[1]  = 0;
@@ -2735,9 +2845,9 @@ pc98_mb_reset(void *priv)
          * of which the board drives from 94h/CCh.  Come up with reset released
          * and the motors off so the first command starts media polling even if
          * the firmware never pulses RESET. */
-        pc98_fdc_route(d, 1);
+        pc98_fdc_apply_core_route(d);
         pc98_fdc_apply_dma_gate(d);
-        pc98_fdc_density(d, 1);
+        pc98_fdc_density(d, 0);
         fdc_write(2, 0x0cu, d->fdc);
     }
     pc98_ppi8255_reset(&d->ppi_sys);
@@ -2780,6 +2890,7 @@ pc98_mb_close(void *priv)
     keyboard_set_input_handler(NULL, NULL);
     timer_disable(&d->seek_irq_timer[0]);
     timer_disable(&d->seek_irq_timer[1]);
+    timer_disable(&d->ready_poll_timer);
     timer_disable(&d->mouse_timer);
     timer_disable(&d->kbd_timer);
     if (mouse_type == MOUSE_TYPE_INTERNAL)
@@ -2814,6 +2925,8 @@ pc98_mb_init(const device_t *info)
 
     timer_add(&d->seek_irq_timer[0], pc98_seek_irq_640_tick, d, 0);
     timer_add(&d->seek_irq_timer[1], pc98_seek_irq_1mb_tick, d, 0);
+    timer_add(&d->ready_poll_timer, pc98_fdc_ready_poll, d, 0);
+    timer_set_delay_u64(&d->ready_poll_timer, 1000ULL * TIMER_USEC);
     timer_add(&d->mouse_timer, pc98_mouse_tick, d, 0);
     timer_add(&d->kbd_timer, pc98_kbd_tick, d, 0);
     timer_set_delay_u64(&d->kbd_timer, (uint64_t) (PC98_KBD_BYTE_US * TIMER_USEC));
@@ -2840,26 +2953,20 @@ pc98_mb_init(const device_t *info)
      * local display path.  SW1 bit 0 selects the normal PC-98 24 kHz display. */
     d->dsw1 = 0x01;
     d->dsw2 = 0xe3;
+    if (d->model == PC98_MODEL_VX && machine_get_config_int("gdc_clock_fast"))
+        d->dsw2 &= ~0x80u;
     if (d->video)
         d->video->graph_clock_fast = !(d->dsw2 & 0x80u);
-    /* DIP switch SW3.  Only SW3-1 and SW3-2 are read through BEh:
-     *
-     *   SW3-1  internal FD operating mode   ON: fixed      OFF: auto-switching
-     *   SW3-2  internal FD format           ON: 2DD mode   OFF: 2HD mode
-     *
-     * A switch reads 1 when OFF.  At reset the firmware programs BEh from
-     * SW3-2 alone: a 1 (OFF, 2HD) writes BEh=03h, putting the shared drives
-     * in 1MB mode; a 0 (ON, 2DD) writes BEh=00h.  Its own disk BIOS then
-     * flips FDE per access, so either value boots there.  A disk BIOS that
-     * knows nothing of BEh does not: the PC-9801-27 SASI board ROM installs
-     * its own 1MB floppy handler and, left in 2DD mode, every READ ID on a
-     * 1.25MB disk misses its address marks, so neither the floppy nor the
-     * SASI disk ever boots.  SW3-1 is not consulted by the VX firmware.
-     *
-     * Factory setting: SW3-1 ON, SW3-2 OFF (2HD). */
-    d->dsw3 = 0x7e;
-    if (d->model == PC98_MODEL_BX4)
+    /* The VX ships with SW3-1 and SW3-2 OFF. BEh D2 reads 0 for automatic
+     * switching and D3 reads 1 for the 1MB startup preference. */
+    d->dsw3 = PC98_VX_DSW3_DEFAULT;
+    if (d->model == PC98_MODEL_VX) {
+        if (machine_get_config_int("floppy_fixed_ports"))
+            d->dsw3 |= 1u;
+        d->floppy_startup_density = machine_get_config_int("floppy_startup_density");
+    } else if (d->model == PC98_MODEL_BX4) {
         pc98_sdip_load(d);
+    }
 
     ppi_ctx_sys.mb      = d;
     ppi_ctx_sys.which   = 0;
@@ -2897,10 +3004,48 @@ pc98_mb_init(const device_t *info)
 }
 
 static const device_config_t pc9801vx_config[] = {
+    { .name        = "floppy_fixed_ports",
+      .description = "Floppy port switching (SW3-1)",
+      .type        = CONFIG_SELECTION,
+      .default_int = 0,
+      .selection   = {
+          { .description = "Automatic port exchange", .value = 0 },
+          { .description = "Fixed port range", .value = 1 },
+          { .description = "" } } },
+    { .name        = "floppy_startup_density",
+      .description = "Floppy density preference (SW3-2)",
+      .type        = CONFIG_SELECTION,
+      .default_int = PC98_FLOPPY_DENSITY_AUTO,
+      .selection   = {
+          { .description = "From configured drives", .value = PC98_FLOPPY_DENSITY_AUTO },
+          { .description = "1 MB (2HD)", .value = PC98_FLOPPY_DENSITY_HD },
+          { .description = "640 KB (2DD)", .value = PC98_FLOPPY_DENSITY_DD },
+          { .description = "" } } },
+    { .name        = "",
+      .description = "Compatibility",
+      .type        = CONFIG_ADVANCED },
+    { .name        = "continuous_vrtc",
+      .description = "Raise IRQ 2 on every vertical retrace",
+      .type        = CONFIG_BINARY,
+      .default_int = 1 },
     { .name        = "skip_timer_checks",
-     .description = "Skip BIOS timer checks (CPU upgrades)",
-     .type        = CONFIG_BINARY,
-     .default_int = 0 },
+      .description = "Skip BIOS timer checks (CPU upgrades)",
+      .type        = CONFIG_BINARY,
+      .default_int = 0 },
+    { .name        = "override_cpu_type",
+      .description = "Override CPU type in BDA (0480h)",
+      .type        = CONFIG_BINARY,
+      .default_int = 0 },
+    { .name        = "",
+      .type        = CONFIG_ADVANCED },
+    { .name        = "gdc_clock_fast",
+      .description = "Graphics GDC clock (SW2-8)",
+      .type        = CONFIG_SELECTION,
+      .default_int = 0,
+      .selection   = {
+          { .description = "2.5 MHz", .value = 0 },
+          { .description = "5 MHz", .value = 1 },
+          { .description = "" } } },
     { .name = "", .type = CONFIG_END }
 };
 
@@ -2948,9 +3093,6 @@ pc98_machine_init(const machine_t *model, pc98_model_t firmware_model)
     if (!video)
         return 0;
     device_add_params(firmware_model == PC98_MODEL_BX4 ? &pc9801bx4_motherboard_device : &pc9801vx_motherboard_device, video);
-
-    /* hdc_reset() installs explicitly selected cards. A disk image does not
-     * imply a controller: the UI's None selection must leave SASI absent. */
 
     return 1;
 }

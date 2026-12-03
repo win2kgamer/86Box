@@ -10,6 +10,7 @@ class SettingsDisplay;
 }
 
 class SettingsCompleter;
+struct _device_;
 
 class SettingsDisplay : public QWidget {
     Q_OBJECT
@@ -71,6 +72,11 @@ private:
     bool                 fillingVideo             = false;
 
     QString previousEDIDPath;
+
+    void configureVideoDevice(const _device_ *device, int slot, int instance);
+    void updateVideoInputVisibility();
+    void updateVideoInputControls();
+    void updateVideoInputStatus();
 
     void updateDisplay();
 

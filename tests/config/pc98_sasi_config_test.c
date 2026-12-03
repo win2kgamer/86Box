@@ -4,6 +4,15 @@
 
 char            usr_path[1024] = "C:/config-test/vm/";
 char            exe_path[2048] = "C:/config-test/bin/";
+int             hdc_current[HDC_MAX];
+/* The test includes config.c, whose LPT migration table names these devices. */
+const device_t lpt_on26_device = { 0 };
+const device_t lpt_epat_device = { 0 };
+const device_t lpt_epia_device = { 0 };
+const device_t lpt_bpck_device = { 0 };
+const device_t lpt_frpw_device = { 0 };
+const device_t lpt_friq_device = { 0 };
+
 static unsigned checks, failures;
 #define CHECK(e)                                                    \
     do {                                                            \
@@ -119,6 +128,8 @@ round_trip(const char *filename, int a, int b, int first_unit)
     for (int pass = 0; pass < 2; ++pass) {
         save_hard_disks();
         reload(filename);
+        for (int i = 0; i < HDC_MAX; i++)
+            CHECK(hdc_current[i] == HDC_NONE);
         CHECK(hdd[a].bus_type == HDD_BUS_SASI);
         CHECK(hdd[b].bus_type == HDD_BUS_SASI);
         CHECK(hdd[a].sasi_channel == first_unit);

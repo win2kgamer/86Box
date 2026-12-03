@@ -23,7 +23,7 @@ available for images whose partition table is already at the SASI offset.
 An ordinary 17x512 DOS image is imported instead of treating the upper half
 of every seventeenth sector as padding.
 
-Automatic import requires `IPL1`, supported MS-DOS partition IDs, exactly one
+Automatic import requires supported MS-DOS partition IDs, exactly one
 active DOS partition, and that partition's `IO.SYS`, `MSDOS.SYS`, and
 `COMMAND.COM`. Up to eight FAT12/FAT16 partitions are preserved, provided
 they fit a supported 5, 10, 20, or 40 MB drive. Overlapping/truncated volumes,

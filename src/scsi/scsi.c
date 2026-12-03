@@ -89,6 +89,8 @@ static SCSI_CARD scsi_cards[] = {
     { &buslogic_545c_device,     },
     { &maynard_wd33c93_device,   },
     { &sb16_scsi_device,         },
+    /* NEC PC-98 C-BUS */
+    { &scsi_pc9801_55_device,    },
     /* EISA */
     { &aha1740_device,           },
     { &aha1740a_device,          },
@@ -127,8 +129,6 @@ static SCSI_CARD scsi_cards[] = {
     { &qla1280_device,           },
     { &qla12160a_device,         },
     { &dc390_pci_device,         },
-    /* NEC PC-98 C-BUS */
-    { &scsi_pc9801_55_device,    },
     { NULL,                      },
     // clang-format on
 };

@@ -92,6 +92,7 @@
 #include <86box/midi.h>
 #include <86box/snd_mpu401.h>
 #include <86box/video.h>
+#include <86box/vid_video_input.h>
 #include <86box/path.h>
 #include <86box/plat.h>
 #include <86box/plat_dir.h>
@@ -661,8 +662,14 @@ load_machine(void)
     cpu_override             = ini_section_get_int(cat, "cpu_override", 0);
     cpu_override_interpreter = ini_section_get_int(cat, "cpu_override_interpreter", 0);
     cpu_debug_regs_486       = !!ini_section_get_int(cat, "cpu_debug_regs_486", 0);
-    weitek_3167              = !!ini_section_get_int(cat, "weitek_3167", 0);
-    weitek_4167              = !!ini_section_get_int(cat, "weitek_4167", 0);
+    weitek_fpu               = !!ini_section_get_int(cat, "weitek_fpu", 0);
+    /* Migration */
+    if (!weitek_fpu) {
+        weitek_fpu           = !!ini_section_get_int(cat, "weitek_3167", 0);
+        if (!weitek_fpu)
+            weitek_fpu       = !!ini_section_get_int(cat, "weitek_4167", 0);
+    }
+
     cpu_f                    = NULL;
     p                        = ini_section_get_string(cat, "cpu_family", NULL);
     if (p) {
@@ -903,6 +910,8 @@ load_video(void)
 
     monitor_edid_path[0] = 0;
     strncpy(monitor_edid_path, ini_section_get_string(cat, "monitor_edid_path", (char*)""), sizeof(monitor_edid_path) - 1);
+
+    video_input_load_ini(config, machine, gfxcard[0], gfxcard[1]);
 }
 
 /* Load "Input Devices" section. */
@@ -1809,7 +1818,7 @@ load_storage_controllers(void)
         ini_section_delete_var(cat, "cassette_ui_writeprot");
     }
 
-    for (int c = 0; c < 2; c++) {
+    for (int c = 0; c < CART_NUM; c++) {
         sprintf(temp, "cartridge_%02i_fn", c + 1);
         p = ini_section_get_string(cat, temp, "");
 
@@ -3297,8 +3306,7 @@ config_load(void)
 
         cpu_override_interpreter = 0;
         cpu_debug_regs_486       = 0;
-        weitek_3167              = 0;
-        weitek_4167              = 0;
+        weitek_fpu               = 0;
 
         fpu_type               = fpu_get_type(cpu_f, cpu, "none");
         gfxcard[0]             = video_get_video_from_internal_name("cga");
@@ -3894,15 +3902,13 @@ save_machine(void)
     else
         ini_section_delete_var(cat, "cpu_debug_regs_486");
 
-    if (weitek_3167)
-        ini_section_set_int(cat, "weitek_3167", weitek_3167);
+    if (weitek_fpu)
+        ini_section_set_int(cat, "weitek_fpu", weitek_fpu);
     else
-        ini_section_delete_var(cat, "weitek_3167");
+        ini_section_delete_var(cat, "weitek_fpu");
 
-    if (weitek_4167)
-        ini_section_set_int(cat, "weitek_4167", weitek_4167);
-    else
-        ini_section_delete_var(cat, "weitek_4167");
+    ini_section_delete_var(cat, "weitek_3167");
+    ini_section_delete_var(cat, "weitek_4167");
 
     /* Downgrade compatibility with the previous CPU model system. */
     ini_section_delete_var(cat, "cpu_manufacturer");
@@ -4057,6 +4063,7 @@ save_video(void)
         ini_section_set_int(cat, "video_fullscreen_scale_maximized", video_fullscreen_scale_maximized);
 
     ini_delete_section_if_empty(config, cat);
+    video_input_save_ini(config);
 }
 
 /* Save "Input Devices" section. */
@@ -4678,7 +4685,7 @@ save_storage_controllers(void)
 
     ini_section_delete_var(cat, "cassette_writeprot");
 
-    for (c = 0; c < 2; c++) {
+    for (c = 0; c < CART_NUM; c++) {
         sprintf(temp, "cartridge_%02i_fn", c + 1);
 
         if (strlen(cart_fns[c]) == 0)

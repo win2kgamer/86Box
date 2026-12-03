@@ -1407,9 +1407,16 @@ svga_recalctimings(svga_t *svga)
         video_force_resize_set_monitor(1, svga->monitor_index);
 
     svga->force_shifter_bypass = 0;
-    if (!disable_doubling && (svga->hdisp == 320) && (svga->dispend >= 400) && !svga->override && (svga->render != svga_render_8bpp_clone_highres)) {
+    /* A double-scanned low resolution mode (320 pixels on 400 or more lines,
+       or 400 on 600 scanned twice: the 320x200, 320x240 and 400x300 VESA
+       modes of the Mach64 BIOSes) is drawn twice as wide, keeping 4:3. */
+    if (!disable_doubling && !svga->override &&
+        (((svga->hdisp == 320) && (svga->dispend >= 400)) ||
+         ((svga->hdisp == 400) && (svga->dispend >= 600) && ((svga->rowcount == 1) || svga->linedbl)))) {
         svga->hdisp <<= 1;
-        if (svga->render == svga_render_16bpp_highres)
+        if (svga->render == svga_render_8bpp_clone_highres)
+            svga->render = svga_render_8bpp_clone_lowres;
+        else if (svga->render == svga_render_16bpp_highres)
             svga->render = svga_render_16bpp_lowres;
         else if (svga->render == svga_render_15bpp_highres)
             svga->render = svga_render_15bpp_lowres;
@@ -1438,6 +1445,8 @@ svga_recalctimings(svga_t *svga)
             highres = svga_render_4bpp_highres;
         else if (svga->render == svga_render_8bpp_lowres)
             highres = svga_render_8bpp_highres;
+        else if (svga->render == svga_render_8bpp_clone_lowres)
+            highres = svga_render_8bpp_clone_highres;
         else if (svga->render == svga_render_8bpp_tseng_lowres)
             highres = svga_render_8bpp_tseng_highres;
         else if (svga->render == svga_render_15bpp_lowres)
@@ -2009,6 +2018,7 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
     svga->dac_hwcursor.cur_xsize = svga->dac_hwcursor.cur_ysize = 32;
 
     svga->translate_address         = NULL;
+    svga->chain2_page_select        = 0;
 
     svga->cable_connected = 1;
     svga->ksc5601_english_font_type = 0;
@@ -2123,6 +2133,15 @@ svga_decode_addr(svga_t *svga, uint32_t addr, int write)
     return addr;
 }
 
+/* On this decode, odd/even selects the plane with host A0 and the word
+   within that plane with the active-low VGA page bit. */
+static inline uint32_t
+svga_chain2_address(const svga_t *svga, uint32_t addr)
+{
+    unsigned page = svga->chain2_page_select && (svga->gdcreg[6] & 2) && !(svga->miscout & 0x20);
+    return ((addr & ~1u) | page) << 2;
+}
+
 static __inline void
 svga_write_common(uint32_t addr, uint8_t val, uint8_t linear, void *priv)
 {
@@ -2165,8 +2184,7 @@ svga_write_common(uint32_t addr, uint8_t val, uint8_t linear, void *priv)
         addr = ((addr & 0xfffc) << 2) | ((addr & 0x30000) >> 14) | (addr & ~0x3ffff);
     } else if (svga->chain2_write) {
         writemask2 &= 0x5 << (addr & 1);
-        addr &= ~1;
-        addr <<= 2;
+        addr = svga_chain2_address(svga, addr);
     } else
         addr <<= 2;
 
@@ -2376,8 +2394,9 @@ svga_read_common(uint32_t addr, uint8_t linear, void *priv)
         latch_addr = addr;
     } else if (svga->chain2_read) {
         readplane = (readplane & 2) | (addr & 1);
-        addr &= ~1;
-        addr <<= 2;
+        addr = svga_chain2_address(svga, addr);
+        if (svga->chain2_page_select)
+            latch_addr = addr;
     } else
         addr <<= 2;
 
@@ -2478,8 +2497,7 @@ svga_debug_ptr_common(uint32_t addr, uint8_t linear, int write, svga_t *svga)
         addr      = ((addr & 0xfffc) << 2) | ((addr & 0x30000) >> 14) | (addr & ~0x3ffff);
     } else if (svga->chain2_read) {
         readplane = (readplane & 2) | (addr & 1);
-        addr &= ~1;
-        addr <<= 2;
+        addr = svga_chain2_address(svga, addr);
     } else
         addr <<= 2;
 
@@ -2735,8 +2753,7 @@ svga_write_planar(svga_t *svga, uint32_t addr, uint32_t val, int nbytes, uint8_t
             a = ((a & 0xfffc) << 2) | ((a & 0x30000) >> 14) | (a & ~0x3ffff);
         } else if (chain2) {
             writemask2 &= 0x5 << (a & 1);
-            a &= ~1;
-            a <<= 2;
+            a = svga_chain2_address(svga, a);
         } else
             a <<= 2;
 

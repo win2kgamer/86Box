@@ -89,6 +89,7 @@ extern void *          sound_source_add_stream(uint8_t stream,
                                                void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
                                                void *priv);
 extern const int *     sound_source_get_pos_ptr(void *src);
+extern double          sound_source_get_phase(void *src);
 extern void            sound_source_set_rate(void *src, double rate);
 extern void            sound_source_set_rate_by_clock(const int *clock, double rate);
 extern int             sound_source_get_rate(void *src);
@@ -159,7 +160,6 @@ enum {
 };
 
 extern int ppispeakon;
-extern int speakon;
 
 extern int midi_freq;
 extern int midi_buf_size;
@@ -181,6 +181,14 @@ extern void sound_in_remove_handler(void (*put_buffer)(int16_t *buffer,
 
 struct pc_timer_t;
 extern uint64_t sound_poll_offset_delay(struct pc_timer_t *timer, uint64_t latch);
+
+/* A device cabled to the sound cards' line in (a TV card's audio out, say).
+   mix() adds `frames` stereo frames at `rate` Hz into buffer, saturating;
+   it is called whenever a card is taking input. */
+extern void sound_in_add_source(void (*mix)(int16_t *buffer, int frames, int rate, void *priv),
+                                void *priv);
+extern void sound_in_remove_source(void (*mix)(int16_t *buffer, int frames, int rate, void *priv),
+                                   void *priv);
 
 extern void sound_in_start_input(void);
 extern void sound_in_stop_input(void);
@@ -415,6 +423,7 @@ extern const device_t mmb_device;
 /* Media Vision */
 extern const device_t thunderboard_device;
 extern const device_t jazz16_device;
+extern const device_t soundman_wave_device;
 
 /* Oak Technology OTI-601 */
 extern const device_t mozart_device;
@@ -454,6 +463,7 @@ extern const device_t soundman_device;
 extern const device_t pssj_device;
 extern const device_t pssj_isa_device;
 extern const device_t pssj_1e0_device;
+extern void           pssj_connect_speaker(void *priv);
 
 /* Tandy PSG */
 extern const device_t tndy_device;
