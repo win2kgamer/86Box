@@ -57,6 +57,8 @@ int      romspresent[256] = { 0 };
 int      pci_switch = 0;
 uint32_t svga_color_key = 0;
 
+FILE *plat_fopen(const char *path, const char *mode) { return fopen(path, mode); }
+
 void pclog(const char *fmt, ...) { (void) fmt; }
 void fatal(const char *fmt, ...) { (void) fmt; abort(); }
 
@@ -64,6 +66,7 @@ void fatal(const char *fmt, ...) { (void) fmt; abort(); }
 static int g_cfg_memory   = 4;
 static int g_cfg_revision = 0x23;
 static int g_cfg_vpx      = 1;
+static int g_cfg_video_decoder;
 static char g_cfg_bios[64] = "voodoo3_3500_agp_ntsc";
 
 int   device_get_config_int(const char *name)
@@ -71,6 +74,7 @@ int   device_get_config_int(const char *name)
     if (strcmp(name, "memory") == 0) return g_cfg_memory;
     if (strcmp(name, "revision") == 0) return g_cfg_revision;
     if (strcmp(name, "vpx_capture") == 0) return g_cfg_vpx;
+    if (strcmp(name, "video_decoder") == 0) return g_cfg_video_decoder;
     if (strcmp(name, "framebuffer_memory") == 0) return 16;
     if (strcmp(name, "bilinear") == 0) return 1;
     if (strcmp(name, "dither") == 0) return 1;
@@ -225,6 +229,8 @@ void thread_set_event(event_t *e) { (void) e; }
 /* Stubs for Rendition symbols referenced by vid_video_input.c (not used here) */
 const device_t verite_v2200_research_device      = { .name = "V2200", .internal_name = "v2200" };
 const device_t verite_hercules_thriller3d_device = { .name = "Thriller", .internal_name = "thriller" };
+const device_t s3_trio64vplus_pci_device         = { .name = "Trio64V+ PCI", .internal_name = "trio64vp_pci" };
+const device_t s3_trio64vplus_vlb_device         = { .name = "Trio64V+ VLB", .internal_name = "trio64vp_vlb" };
 
 /* Include real I2C + device implementations */
 #include "../../src/video/vid_voodoo_banshee.c"
@@ -1182,6 +1188,14 @@ test_cirrus_gd5446_px4072(void)
     assert(sw_vpx_read_direct(&pins, 0x02u) == 0x80u);
     assert((sw_vpx_read_direct(&pins, 0x29u) & 4u) == 0u);
     assert(sw_px4072_read_fp(&pins, 0x50u) == 0x400u);
+    vpx3225d_field(&g->vpx, true, VIDEO_INPUT_SECAM_LC, false);
+    assert(sw_px4072_read_fp(&pins, 0xf3u) == 0x7c8u);
+    assert(sw_px4072_read_fp(&pins, 0xebu) == 312u);
+    vpx3225d_field(&g->vpx, true, VIDEO_INPUT_PAL_60, false);
+    assert(sw_px4072_read_fp(&pins, 0xf3u) == 0x3d8u);
+    assert(sw_px4072_read_fp(&pins, 0xebu) == 262u);
+    vpx3225d_field(&g->vpx, false, VIDEO_INPUT_NTSC_M, false);
+    assert(sw_px4072_read_fp(&pins, 0xf3u) == 0x020u);
 
     /* Program CL-PX4072 per PX4072.INI */
     sw_vpx_write_direct(&pins, 0x33u, 0x8eu);
@@ -1500,6 +1514,51 @@ test_edid_readback(void)
     printf("test_edid_readback: PASSED\n");
 }
 
+static void
+test_saa7114_capture(void)
+{
+    strcpy(g_cfg_bios, "voodoo3_3500_agp_ntsc");
+    g_cfg_video_decoder = 1;
+    banshee_t *b = v3_3500_agp_bios_init(&voodoo_3_3500_agp_device);
+    video_input_sync_active();
+
+    i2c_pins_t pins = { v3_i2c_set, v3_i2c_get_scl, v3_i2c_get_sda, b };
+    sw_i2c_start(&pins);
+    assert(sw_i2c_write_byte(&pins, SAA7114_I2C_ADDR << 1));
+    sw_i2c_stop(&pins);
+
+    const uint32_t buf = 0x100000u;
+    banshee_ext_outl(Video_vidInAddr0, buf, b);
+    banshee_ext_outl(Video_vidInStride, VIDEO_INPUT_WIDTH * 2u, b);
+    banshee_ext_outl(Video_vidInFormat, (1u << 14) | (6u << 1), b);
+    banshee_vmi_poll(b);
+    assert(memcmp(b->svga.vram + buf, g_pattern_uyvy, VIDEO_INPUT_WIDTH * 2u) == 0);
+    assert((banshee_ext_inl(Video_vidInStatusCurrentLine, b) >> 16 & 3u) == 0);
+
+    banshee_close(b);
+    g_cfg_video_decoder = 0;
+}
+
+static void
+test_cirrus_direct_accupak(void)
+{
+    g_cfg_vpx = CL_CAPTURE_DIRECT;
+    gd54xx_t *g = gd54xx_init(&gd5446_pci_device);
+    cl_wr_sr(g, 0x06u, 0x12u);
+    video_input_sync_active();
+
+    cl_wr_cr(g, 0x58u, 0x08u); /* Buffer 2 at 0x200000. */
+    cl_wr_cr(g, 0x3du, 80u);
+    cl_wr_cr(g, 0x50u, 0x0bu);
+    cl_wr_cr(g, 0x51u, 0x0bu); /* Capture AccuPak. */
+    cl_wr_cr(g, 0x57u, 1u);
+    gd54xx_vport_poll(g);
+    assert((cl_rd_cr(g, 0x3fu) & 0x80u) != 0);
+    assert(memcmp(g->svga.vram + 0x200000u, (const uint8_t[]) { 0x20, 0x62, 0x8c, 0x31 }, 4) == 0);
+
+    gd54xx_close(g);
+}
+
 int
 main(void)
 {
@@ -1509,7 +1568,9 @@ main(void)
     video_input_standard = VIDEO_INPUT_NTSC;
 
     test_voodoo3_3500();
+    test_saa7114_capture();
     test_cirrus_gd5446();
+    test_cirrus_direct_accupak();
     test_cirrus_gd5446_px4072();
     test_cirrus_gd5480();
     test_edid_readback();
