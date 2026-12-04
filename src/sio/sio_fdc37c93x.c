@@ -187,6 +187,8 @@ fdc37c93x_do_read_gp(fdc37c93x_t *dev, int reg, int bit)
         dev->gpio_pulldn[reg] = dev->gpio_pulldn[reg] & pulldn_val;
     }
 
+    printf("SMC93x GPIO read! reg = %i, pulldn = %02X\n", reg, dev->gpio_pulldn[reg]);
+
     return dev->gpio_regs[reg] & dev->gpio_pulldn[reg] & (1 << bit);
 }
 

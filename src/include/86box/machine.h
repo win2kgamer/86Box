@@ -1230,6 +1230,7 @@ extern int             machine_at_op47_init(const machine_t *);
 
 /* i430VX */
 extern int             machine_at_gw2kma_init(const machine_t *);
+extern int             machine_at_presario8700_init(const machine_t *);
 
 /* OPTi Viper */
 extern int             machine_at_presario9600_init(const machine_t *);

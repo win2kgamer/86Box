@@ -3144,8 +3144,8 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             temp_l = (double) gus->buffer[0][c >> 1];
             temp_r = (double) gus->buffer[1][c >> 1];
             ad1848_filter_channel(&gus->ad1848, AD1848_AUX1, &temp_l, &temp_r);
-            temp_l += (low_fir_ad1848(0, (double) (gus->ad1848.buffer[c]))) / 16;
-            temp_r += (low_fir_ad1848(1, (double) (gus->ad1848.buffer[c + 1]))) / 16;
+            temp_l += (low_fir_ad1848(0, (double) (gus->ad1848.buffer[c]))) / (gus->cur_tea6330_addr? 1 : 16);
+            temp_r += (low_fir_ad1848(1, (double) (gus->ad1848.buffer[c + 1]))) / (gus->cur_tea6330_addr ? 1 : 16);
             if (gus->ad1848.regs[25] & 0x80)
                 temp_l = 0;
             else
@@ -3169,8 +3169,8 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                     temp_l = (temp_l *gus->tea6330t_treble[gus->tval] + high_cut_iir(0, 0, temp_l)) * (1.0 + gus->tea6330t_treble[gus->tval]);
                     temp_r = (temp_r *gus->tea6330t_treble[gus->tval] + high_cut_iir(0, 1, temp_r)) * (1.0 + gus->tea6330t_treble[gus->tval]);
                 }
-                temp_l *= 2;
-                temp_r *= 2;
+                temp_l *= 8;
+                temp_r *= 8;
             }
             /* Mixer Control bit 1 controls audio ouput for all sources on InterWave */
             if (gf1_mute)
