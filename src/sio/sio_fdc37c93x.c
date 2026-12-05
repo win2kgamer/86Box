@@ -160,6 +160,17 @@ fdc37c93x_do_read_gp(fdc37c93x_t *dev, int reg, int bit)
             pulldn_val &= 0x3f;
         dev->gpio_pulldn[reg] = dev->gpio_pulldn[reg] & pulldn_val;
     }
+    if ((reg == 1) && (!strncmp(machine_get_internal_name(), "presario8700", 12))) {
+        uint8_t pulldn_val = 0xff;
+        /* Bits 7 and 6 select the bus clock */
+        if (cpu_busspeed == 50000000) /* 50MHz = bit 7 clear and Bit 6 set */
+            pulldn_val &= 0x7f;
+        else if (cpu_busspeed == 60000000) /* 60MHz = bits 7 and 6 set */
+            pulldn_val &= 0xff;
+        else /* 66MHz = bit 7 set and bit 6 clear */
+            pulldn_val &= 0xbf;
+        dev->gpio_pulldn[reg] = dev->gpio_pulldn[reg] & pulldn_val;
+    }
     if ((reg == 2) && !strncmp(machine_get_internal_name(), "presario9500", 12)) {
         uint8_t pulldn_val = 0xff;
         if (cpu_dmulti == 2.0)
@@ -174,6 +185,9 @@ fdc37c93x_do_read_gp(fdc37c93x_t *dev, int reg, int bit)
         else if (cpu_dmulti == 2.0)
             pulldn_val &= 0xfb;
         dev->gpio_pulldn[reg] = dev->gpio_pulldn[reg] & pulldn_val;
+    } else if ((reg == 2) && !strncmp(machine_get_internal_name(), "presario8700", 12)) {
+        uint8_t pulldn_val = 0xff;
+        dev->gpio_pulldn[reg] = dev->gpio_pulldn[reg] & pulldn_val;
     }
 
     if ((reg == 2) && !strncmp(machine_get_internal_name(), "aptivam", 7)) {
@@ -187,7 +201,7 @@ fdc37c93x_do_read_gp(fdc37c93x_t *dev, int reg, int bit)
         dev->gpio_pulldn[reg] = dev->gpio_pulldn[reg] & pulldn_val;
     }
 
-    printf("SMC93x GPIO read! reg = %i, pulldn = %02X\n", reg, dev->gpio_pulldn[reg]);
+    printf("SMC93x GPIO read! reg = %i, regval = %02X, pulldn = %02X\n", reg, dev->gpio_regs[reg], dev->gpio_pulldn[reg]);
 
     return dev->gpio_regs[reg] & dev->gpio_pulldn[reg] & (1 << bit);
 }
