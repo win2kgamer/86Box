@@ -73,7 +73,7 @@
 #    include <sys/ioctl.h>
 #    ifdef Q_OS_LINUX
 #        include <linux/fs.h>
-#        include "../unix/gamemode/gamemode_client.h"
+#        include <gamemode_client.h>
 #    endif
 #    ifdef Q_OS_MACOS
 #        include <sys/disk.h>
@@ -81,6 +81,9 @@
 #    if defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD) || defined(Q_OS_NETBSD)
 #        include <sys/disk.h>
 #        include <sys/disklabel.h>
+#    endif
+#    ifdef Q_OS_OPENBSD
+#        include <sys/dkio.h>
 #    endif
 #endif
 
@@ -482,7 +485,20 @@ plat_get_block_device_size(const char *path)
     close(fd);
     return (int64_t)(block_count * block_size);
 
-#elif defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD) || defined(Q_OS_NETBSD)
+#elif defined(Q_OS_OPENBSD)
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+
+    struct disklabel dl;
+    if (ioctl(fd, DIOCGPDINFO, &dl) < 0) {
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    return (int64_t) DL_GETDSIZE(&dl) * dl.d_secsize;
+
+#elif defined(Q_OS_FREEBSD) || defined(Q_OS_NETBSD)
     int fd = open(path, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -965,7 +981,6 @@ plat_ui_language(char *outbuf, int len)
     qstrncpy(outbuf, code.toUtf8().constData(), len);
 }
 
-#ifndef Q_OS_WINDOWS
 void *
 dynld_module(const char *name, dllimp_t *table)
 {
@@ -981,6 +996,7 @@ dynld_module(const char *name, dllimp_t *table)
         for (auto imp = table; imp->name != nullptr; imp++) {
             auto ptr = lib->resolve(imp->name);
             if (ptr == nullptr) {
+                lib->unload();
                 return nullptr;
             }
             auto imp_ptr = reinterpret_cast<void **>(imp->func);
@@ -996,9 +1012,13 @@ dynld_module(const char *name, dllimp_t *table)
 void
 dynld_close(void *handle)
 {
-    delete reinterpret_cast<QLibrary *>(handle);
+    auto lib = reinterpret_cast<QLibrary *>(handle);
+    if (lib == nullptr)
+        return;
+
+    lib->unload();
+    delete lib;
 }
-#endif
 
 void
 startblit()

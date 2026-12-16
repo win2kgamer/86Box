@@ -125,8 +125,8 @@ fillFrameOut(const std::shared_ptr<SharedFrame> &frame, video_input_frame_t *out
  * on a worker thread, so the emulation thread only swaps pointers. */
 class ImageSource final : public QThread, public HostSource {
 public:
-    ImageSource(QString path, video_input_standard_t standard)
-        : path(std::move(path)), standard(standard), is50Hz(video_input_standard_is_50hz(standard))
+    ImageSource(QString path, video_input_standard_t standard, int aspect)
+        : path(std::move(path)), standard(standard), is50Hz(video_input_standard_is_50hz(standard)), aspect(aspect)
     {
     }
 
@@ -270,7 +270,7 @@ private:
         f->stride   = VIDEO_INPUT_WIDTH * 2u;
         f->standard = standard;
         f->sequence = seq;
-        f->uyvy     = qt_video_input_image_to_uyvy(img, is50Hz);
+        f->uyvy     = qt_video_input_image_to_uyvy(img, is50Hz, aspect);
         return f;
     }
 
@@ -303,6 +303,7 @@ private:
     const QString                path;
     const video_input_standard_t standard;
     const bool                   is50Hz;
+    const int                    aspect;
     bool                         animated = false;
 
     /* Worker-owned after open(). */
@@ -837,6 +838,24 @@ ffmpegAudioOutputArgs(const QString &output)
              QStringLiteral("-f"), QStringLiteral("s16le"), output };
 }
 
+/* Puts the audio on its timestamps at 48 kHz from time 0: a hole is filled
+ * with silence and an overlap is dropped once it passes 0.1 s. A local file
+ * also stretches or squeezes its audio by at most 0.5 %, whatever its sample
+ * rate, to close a smaller hole. A looping file needs that: FFmpeg moves each
+ * loop on by the audio's end minus its earliest demuxed packet time, and in a
+ * file whose first audio packet is encoder priming that an edit list drops
+ * (AAC in MP4 starts 1024 samples before 0), every loop wrap leaves a hole
+ * that long. Left to the 0.1 s rule, the holes add up over the wraps and come
+ * out as one long silence (FFmpeg fftools/ffmpeg_demux.c seek_to_start;
+ * libswresample swresample.c swr_next_pts). */
+QString
+ffmpegAudioFilter(bool network)
+{
+    return QStringLiteral("aresample=%1:async=1:first_pts=0%2")
+        .arg(VIDEO_INPUT_AUDIO_RATE)
+        .arg(network ? QString() : QStringLiteral(":max_soft_comp=0.005"));
+}
+
 /* An audio-only programme (the FM radio): the source's first audio track as
  * 48 kHz stereo 16-bit PCM. Started on the first read, so programmes nobody
  * listens to cost nothing. A local file is held back by the buffer (it is
@@ -898,9 +917,9 @@ private:
  * are (n - 1) frame periods and s / 48000 s into it, on every loop. */
 class FfmpegSource final : public QThread, public HostSource {
 public:
-    FfmpegSource(QString executable, QString input, bool network, video_input_standard_t standard)
+    FfmpegSource(QString executable, QString input, bool network, video_input_standard_t standard, int aspect)
         : executable(executable), input(input), network(network), standard(standard),
-          is50Hz(video_input_standard_is_50hz(standard))
+          is50Hz(video_input_standard_is_50hz(standard)), aspect(aspect)
     {
     }
 
@@ -932,6 +951,11 @@ public:
     bool hasSignal() override
     {
         QMutexLocker lock(&mutex);
+        /* A local file is on the air from the start, while FFmpeg is still
+         * getting to its first frame (a tuner checks for a station right
+         * after tuning to it); it is off only if FFmpeg gave up on it. */
+        if (!network && !decoderDone)
+            return true;
         const auto   now = Clock::now();
         return (pending && (!network || fresh(pendingAt, now))) ||
                (!queue.empty() && fresh(queue.back().second, now)) ||
@@ -1046,14 +1070,31 @@ public:
 protected:
     void run() override
     {
+        decode();
+        QMutexLocker lock(&mutex);
+        decoderDone = true;
+    }
+
+private:
+    void decode()
+    {
         const uint32_t height    = is50Hz ? VIDEO_INPUT_PAL_HEIGHT : VIDEO_INPUT_NTSC_HEIGHT;
         const int      frameSize = static_cast<int>(VIDEO_INPUT_WIDTH * height * 2u);
+        /* The picture's area in the frame: all of it, or a 16:9 band
+         * (3/4 of the 4:3 frame's height). Letterbox fits the source into
+         * it keeping its aspect ratio; the stretch modes fill it. */
+        const uint32_t picHeight = (aspect == VIDEO_INPUT_ASPECT_STRETCH_169) ? (height * 3u / 4u) & ~1u : height;
+        const QString  fit       = (aspect == VIDEO_INPUT_ASPECT_LETTERBOX)
+                                       ? QStringLiteral(":force_original_aspect_ratio=decrease:force_divisible_by=2")
+                                       : QString();
         const QString  filter    = QStringLiteral(
-            "fps=%1:start_time=0,scale=%2:%3:force_original_aspect_ratio=decrease:force_divisible_by=2"
+            "fps=%1:start_time=0,scale=%2:%4%5"
             ":out_color_matrix=bt601:out_range=tv,pad=%2:%3:(ow-iw)/2:(oh-ih)/2,setsar=1")
                                       .arg(is50Hz ? QStringLiteral("25") : QStringLiteral("30000/1001"))
                                       .arg(VIDEO_INPUT_WIDTH)
-                                      .arg(height);
+                                      .arg(height)
+                                      .arg(picHeight)
+                                      .arg(fit);
         /* FFmpeg refuses an output with no streams, so a source without
          * audio is retried without the audio output. */
         bool withAudio = true;
@@ -1112,7 +1153,7 @@ protected:
             const QString audioPath = (withAudio && !split && !enterSplit) ? pipe.addOutput() : QString();
             if (!audioPath.isEmpty()) {
                 args << QStringLiteral("-y") << QStringLiteral("-map") << QStringLiteral("0:a:0?")
-                     << QStringLiteral("-af") << QStringLiteral("aresample=%1:async=1:first_pts=0").arg(VIDEO_INPUT_AUDIO_RATE)
+                     << QStringLiteral("-af") << ffmpegAudioFilter(network)
                      << ffmpegAudioOutputArgs(audioPath);
             }
 
@@ -1127,7 +1168,7 @@ protected:
                 QStringList audioArgs = ffmpegInputArgs(input, false, seekSeconds);
                 audioArgs << QStringLiteral("-map") << QStringLiteral("0:a:0") << QStringLiteral("-vn") << QStringLiteral("-sn")
                           << QStringLiteral("-dn") << QStringLiteral("-af")
-                          << QStringLiteral("aresample=%1:async=1:first_pts=0").arg(VIDEO_INPUT_AUDIO_RATE)
+                          << ffmpegAudioFilter(false)
                           << ffmpegAudioOutputArgs(QStringLiteral("pipe:1"));
                 QStringList loopArgs = ffmpegInputArgs(input, false);
                 loopArgs << audioArgs.mid(ffmpegInputArgs(input, false, seekSeconds).size());
@@ -1379,7 +1420,9 @@ private:
     bool                         network;
     const video_input_standard_t standard;
     const bool                   is50Hz;
+    const int                    aspect;
     bool                         paused = false;
+    bool                         decoderDone = false; /* run() has returned */
     uint64_t                     sequence = 0;
     bool                         hasTimeBase   = false;
     uint64_t                     lastEmuTimeUs = 0;
@@ -1472,7 +1515,7 @@ openHostSource(const video_input_config_t *cfg, char *errBuf, size_t errSize)
             writeErr(errBuf, errSize, QObject::tr("Image file was not found."));
             return nullptr;
         }
-        auto src = std::make_unique<ImageSource>(fi.absoluteFilePath(), standard);
+        auto src = std::make_unique<ImageSource>(fi.absoluteFilePath(), standard, cfg->aspect);
         if (!src->open(errBuf, errSize))
             return nullptr;
         return static_cast<HostSource *>(src.release());
@@ -1504,7 +1547,7 @@ openHostSource(const video_input_config_t *cfg, char *errBuf, size_t errSize)
             }
             input = fi.absoluteFilePath();
         }
-        auto *src = new FfmpegSource(exe, input, network, standard);
+        auto *src = new FfmpegSource(exe, input, network, standard, cfg->aspect);
         src->start();
         return static_cast<HostSource *>(src);
     }
@@ -1584,18 +1627,22 @@ qt_video_input_supported_image_extensions()
 }
 
 QByteArray
-qt_video_input_image_to_uyvy(const QImage &image, bool pal)
+qt_video_input_image_to_uyvy(const QImage &image, bool pal, int aspect)
 {
     const int dstW = static_cast<int>(VIDEO_INPUT_WIDTH);
     const int dstH = static_cast<int>(pal ? VIDEO_INPUT_PAL_HEIGHT : VIDEO_INPUT_NTSC_HEIGHT);
+    /* The picture's area: the whole frame, or a 16:9 band of it. */
+    const int picH = (aspect == VIDEO_INPUT_ASPECT_STRETCH_169) ? ((dstH * 3 / 4) & ~1) : dstH;
 
     QImage canvas(dstW, dstH, QImage::Format_RGB888);
     canvas.fill(Qt::black);
 
     if (!image.isNull()) {
-        QImage scaled = (image.width() == dstW && image.height() == dstH)
+        const Qt::AspectRatioMode mode = (aspect == VIDEO_INPUT_ASPECT_LETTERBOX) ? Qt::KeepAspectRatio
+                                                                                  : Qt::IgnoreAspectRatio;
+        QImage scaled = (image.width() == dstW && image.height() == picH)
                             ? image
-                            : image.scaled(dstW, dstH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                            : image.scaled(dstW, picH, mode, Qt::SmoothTransformation);
         const int ox = (dstW - scaled.width()) / 2;
         const int oy = (dstH - scaled.height()) / 2;
         QPainter  painter(&canvas);

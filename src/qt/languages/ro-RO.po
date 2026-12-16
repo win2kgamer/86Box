@@ -98,32 +98,8 @@ msgstr "&Factor de scalare fereastră"
 msgid "&0.5x"
 msgstr "&0.5x"
 
-msgid "&1x"
-msgstr "&1x"
-
 msgid "1.&5x"
 msgstr "1.&5x"
-
-msgid "&2x"
-msgstr "&2x"
-
-msgid "&3x"
-msgstr "&3x"
-
-msgid "&4x"
-msgstr "&4x"
-
-msgid "&5x"
-msgstr "&5x"
-
-msgid "&6x"
-msgstr "&6x"
-
-msgid "&7x"
-msgstr "&7x"
-
-msgid "&8x"
-msgstr "&8x"
 
 msgid "Fi&lter method"
 msgstr "Metodă de &filtrare"
@@ -209,7 +185,7 @@ msgstr "Schimbă contrastul pentru afișajul monocrom"
 msgid "Disable pixel and line doubling"
 msgstr ""
 
-msgid "Video capture card"
+msgid "Video capture card:"
 msgstr ""
 
 msgid "Video input"
@@ -225,6 +201,21 @@ msgid "RF channel:"
 msgstr ""
 
 msgid "The channel TV tuners receive the video input on, as an RF modulator of the standard's region would output it, when no TV stations are set up."
+msgstr ""
+
+msgid "Aspect ratio:"
+msgstr ""
+
+msgid "How pictures from images, video files and streams are fitted into the 4:3 video frame."
+msgstr ""
+
+msgid "Letterbox"
+msgstr ""
+
+msgid "Stretch to 4:3"
+msgstr ""
+
+msgid "Stretch to 16:9 with letterbox"
 msgstr ""
 
 msgid "Image file:"
@@ -275,6 +266,9 @@ msgstr ""
 msgid "Channel %1"
 msgstr ""
 
+msgid "Cable %1"
+msgstr ""
+
 msgid "TV Stations"
 msgstr ""
 
@@ -303,6 +297,9 @@ msgid "Select video file"
 msgstr ""
 
 msgid "Two stations are on %1. Give each station its own channel."
+msgstr ""
+
+msgid "%1 and %2 are on the same frequency. Give each station its own frequency."
 msgstr ""
 
 msgid "The station on %1 has nothing to broadcast. Choose its file, stream or image."
@@ -454,6 +451,12 @@ msgstr "Reîncarcă imaginea anterioară"
 
 msgid "Mount &folder…"
 msgstr "Montează &dosar…"
+
+msgid "Mount folder (&High Sierra)…"
+msgstr ""
+
+msgid "Mount folder (&UDF only)…"
+msgstr ""
 
 msgid "Preferences"
 msgstr "Preferințe"
@@ -641,6 +644,12 @@ msgstr "Video:"
 msgid "Video #2:"
 msgstr "Video #2:"
 
+msgid "Video #3:"
+msgstr "Video #3:"
+
+msgid "Video #4:"
+msgstr "Video #4:"
+
 msgid "Monitor"
 msgstr "Monitor"
 
@@ -667,6 +676,15 @@ msgstr "Voodoo:"
 
 msgid "Keyboard:"
 msgstr "Tastatură:"
+
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
 
 msgid "Keyboard"
 msgstr "Tastatură"
@@ -740,11 +758,20 @@ msgstr "Folosește sunet FLOAT32"
 msgid "FM synth driver:"
 msgstr "Driver de sinteză FM:"
 
+msgid "C/MS synth driver:"
+msgstr ""
+
 msgid "Nuked (more accurate)"
 msgstr "Nuked (mai precis)"
 
 msgid "YMFM (faster)"
 msgstr "YMFM (rapid)"
+
+msgid "SAASound (more accurate)"
+msgstr ""
+
+msgid "Legacy"
+msgstr ""
 
 msgid "FM Radio Stations"
 msgstr ""
@@ -779,7 +806,7 @@ msgstr ""
 msgid "Audio or video file"
 msgstr ""
 
-msgid "Stream URL (http://, https://, rtp://...)"
+msgid "Stream URL (http://, https://, rtp://…)"
 msgstr ""
 
 msgid "Audio of the video input set in the display settings"
@@ -827,37 +854,37 @@ msgstr "Interfață MKE/Panasonic (Creative)"
 msgid "IDE controller"
 msgstr "Controler IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Controler IDE (dublu canal)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Controler PC/AT IDE"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Controler PC/AT IDE (dublu canal)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "XTIDE PC/AT (Doar primar)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "PS/2 AT XTIDE (1.1.5) (Doar primar)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (Terțiar și cuaternar)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (Terțiar și cuaternar)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (Terțiar și cuaternar)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Controler McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Controler IDE terțiar"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Controler IDE cuaternar"
 
 msgid "Hard disk controllers"
@@ -896,11 +923,16 @@ msgstr "Versiune de firmware"
 msgid "DSP Version"
 msgstr "Versiunea DSP"
 
-msgid "&New…"
+#, fuzzy
+msgid "&Add new…"
 msgstr "&Nou…"
 
-msgid "&Existing…"
+#, fuzzy
+msgid "Add &existing…"
 msgstr "&Existent…"
+
+msgid "&Add…"
+msgstr ""
 
 msgid "&Remove"
 msgstr "&Elimină"
@@ -919,6 +951,18 @@ msgstr ""
 
 msgid "Onboard"
 msgstr ""
+
+msgid "Onboard %1"
+msgstr ""
+
+msgid "Onboard controller"
+msgstr ""
+
+msgid "No controller"
+msgstr ""
+
+msgid "Size"
+msgstr "Dimensiune"
 
 msgid "%1: no free channels"
 msgstr ""
@@ -1317,8 +1361,14 @@ msgstr "Alte dispozitive"
 msgid "Click to capture mouse"
 msgstr "Clic pentru a captura maus-ul"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Apasă pe %1 pentru a elibera maus-ul"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Apasă pe %1 sau butonul din mijloc pentru a elibera maus-ul"
@@ -1681,10 +1731,34 @@ msgstr "Nu mai afișa din nou acest mesaj"
 msgid "CD-ROM images"
 msgstr "Imagini CD-ROM"
 
+msgid "DVD-RAM images"
+msgstr ""
+
+msgid "DVD-RAM image"
+msgstr ""
+
+msgid "ISO DVD-RAM images"
+msgstr ""
+
+msgid "Raw DVD-RAM images"
+msgstr ""
+
+msgid "PD cartridge image"
+msgstr ""
+
+msgid "PD cartridge images"
+msgstr ""
+
 msgid "&New CD-R image…"
 msgstr ""
 
 msgid "New CD-R&W image…"
+msgstr ""
+
+msgid "New &DVD-RAM image…"
+msgstr ""
+
+msgid "New &PD cartridge image…"
 msgstr ""
 
 msgid "CD-RW image"
@@ -1699,6 +1773,9 @@ msgstr ""
 msgid "Unable to create image"
 msgstr ""
 
+msgid "The DVD-RAM image could not be created:\n%1"
+msgstr ""
+
 msgid "%1 Device Configuration"
 msgstr "Configurare dispozitiv %1"
 
@@ -1706,6 +1783,24 @@ msgid "Advanced"
 msgstr ""
 
 msgid "Compatibility"
+msgstr ""
+
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard FM sound (SW7)"
 msgstr ""
 
 msgid "Floppy port switching (SW3-1)"
@@ -1733,9 +1828,6 @@ msgid "Raise IRQ 2 on every vertical retrace"
 msgstr ""
 
 msgid "Skip BIOS timer checks (CPU upgrades)"
-msgstr ""
-
-msgid "Override CPU type in BDA (0480h)"
 msgstr ""
 
 msgid "NEC PC-9801-27 SASI interface"
@@ -1830,6 +1922,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "Monitorul în modul de repaus"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "Shadere GLSL"
@@ -2359,6 +2454,9 @@ msgstr "Imagine HDI"
 msgid "HDX image"
 msgstr "Imagine HDX"
 
+msgid "Dynamic VHD images"
+msgstr ""
+
 msgid "Fixed-size VHD"
 msgstr "VHD de dimensiune fixă"
 
@@ -2367,6 +2465,9 @@ msgstr "VHD de dimensiune dinamică"
 
 msgid "Differencing VHD"
 msgstr "VHD diferențial"
+
+msgid "QCOW2 images"
+msgstr ""
 
 msgid "(N/A)"
 msgstr "(N/A)"
@@ -2574,41 +2675,17 @@ msgstr "%1 (X axe)"
 msgid "%1 (Y axis)"
 msgstr "%1 (Y axe)"
 
-msgid "PCI devices"
-msgstr "Dispozitive PCI"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "Dispozitive &PCI…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Fără niciun dispozitiv PCI."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "Lista de dispozitive PCI:"
-
-msgid "MCA devices"
-msgstr "Dispozitive MCA"
-
-msgid "&MCA devices…"
-msgstr "Dispozitive &MCA…"
-
-msgid "No MCA devices."
-msgstr "Fără niciun dispozitiv MCA."
-
-msgid "List of MCA devices:"
-msgstr "Lista de dispozitive MCA:"
-
-msgid "EISA devices"
-msgstr "Dispozitive EISA"
-
-msgid "&EISA devices…"
-msgstr "Dispozitive &EISA…"
-
-msgid "No EISA devices."
-msgstr "Fără niciun dispozitiv EISA."
-
-msgid "List of EISA devices:"
-msgstr "Lista de dispozitive EISA:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Afișați monitoarele ne&primare"
@@ -2995,6 +3072,9 @@ msgstr "Ieșire de ceas MIDI"
 msgid "Output Gain"
 msgstr "Amplificare ieșire"
 
+msgid "ROM folder"
+msgstr ""
+
 msgid "Chorus"
 msgstr "Chorus"
 
@@ -3138,6 +3218,27 @@ msgstr "Modul Surround"
 
 msgid "SB Address"
 msgstr "Adresă SB"
+
+msgid "SB Address (SW1-3)"
+msgstr ""
+
+msgid "SB IRQ (SW4-5)"
+msgstr ""
+
+msgid "Initial DMA"
+msgstr ""
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr ""
+
+msgid "OPN Address (SW7)"
+msgstr ""
+
+msgid "OPN IRQ (SW8-9)"
+msgstr ""
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr ""
 
 msgid "Adlib Address"
 msgstr "Adresă Adlib"
@@ -4182,6 +4283,15 @@ msgstr ""
 msgid "System Default"
 msgstr ""
 
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr ""
 
@@ -5073,12 +5183,6 @@ msgstr ""
 msgid "None (blank)"
 msgstr ""
 
-msgid "FAT16"
-msgstr ""
-
-msgid "FAT32"
-msgstr ""
-
 msgid "Format:"
 msgstr ""
 
@@ -5182,9 +5286,6 @@ msgid "Leave blank to find FFmpeg on the system PATH."
 msgstr ""
 
 msgid "Executables"
-msgstr ""
-
-msgid "Audio backend:"
 msgstr ""
 
 msgid "Host bridge"
@@ -5889,7 +5990,7 @@ msgstr ""
 msgid "16-bit recording daughter card"
 msgstr ""
 
-msgid "IBM 5272 colour"
+msgid "IBM 5272 color"
 msgstr ""
 
 msgid "IBM 5151 monochrome"
@@ -6091,4 +6192,256 @@ msgid "A00 (Japanese)"
 msgstr ""
 
 msgid "A02 (European)"
+msgstr ""
+
+msgid "FM radio"
+msgstr ""
+
+msgid "Odd raster brightness (200-line mode)"
+msgstr ""
+
+msgid "Linear interpolation (200-line graphics)"
+msgstr ""
+
+msgid "0% (black)"
+msgstr ""
+
+msgid "Hardware Monitor"
+msgstr ""
+
+msgid "Generic"
+msgstr ""
+
+msgid "RS-MIDI Sound Module"
+msgstr ""
+
+msgid "Computer interface"
+msgstr ""
+
+msgid "Any bit rate"
+msgstr ""
+
+msgid "PC-1 (31250 bps, NEC PC-9800)"
+msgstr ""
+
+msgid "PC-2 (38400 bps, IBM PC/AT)"
+msgstr ""
+
+msgid "PC-9861K serial board"
+msgstr ""
+
+msgid "Channel 2 (COM2) interrupt"
+msgstr ""
+
+msgid "Channel 2 (COM2) bit rate (bps)"
+msgstr ""
+
+msgid "Channel 3 (COM3) interrupt"
+msgstr ""
+
+msgid "Channel 3 (COM3) bit rate (bps)"
+msgstr ""
+
+msgid "PC-98 Window Accelerator Board"
+msgstr ""
+
+msgid "[C-BUS] NEC Window Accelerator Board B (PC-9801-85, S3 86c928)"
+msgstr ""
+
+msgid "[C-BUS] NEC Window Accelerator Board B3 (PC-9801-96, Cirrus Logic GD5428)"
+msgstr ""
+
+msgid "[MATE Local] NEC Window Accelerator Board A2 (PC-9821A-E11, Matrox MGA-II)"
+msgstr ""
+
+msgid "B3 VRAM window address (SW1-1, SW1-2)"
+msgstr ""
+
+msgid "OPN timer flag compatibility"
+msgstr ""
+
+msgid "TFTP folder:"
+msgstr ""
+
+msgid "Boot file:"
+msgstr ""
+
+msgid "Select TFTP folder"
+msgstr ""
+
+msgid "Select boot file"
+msgstr ""
+
+msgid "Display output"
+msgstr ""
+
+msgid "VGA passthrough"
+msgstr ""
+
+msgid "Separate monitor"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""
+
+msgid "%1x"
+msgstr ""
+
+msgid "&Properties"
+msgstr ""
+
+msgid "Data file: %1"
+msgstr ""
+
+msgid "Parent: %1"
+msgstr ""
+
+msgid "Host disk"
+msgstr ""
+
+msgid "%1 RPM"
+msgstr ""
+
+msgid "File path: %1"
+msgstr ""
+
+msgid "Model: %1"
+msgstr ""
+
+msgid "Speed: %1"
+msgstr ""
+
+msgid "Image format: %1"
+msgstr ""
+
+msgid "Media"
+msgstr ""
+
+msgid "unlimited read"
+msgstr ""
+
+msgid "read"
+msgstr ""
+
+msgid "%1x read"
+msgstr ""
+
+msgid "%1x write"
+msgstr ""
+
+msgid "write"
+msgstr ""
+
+msgid "read/write"
+msgstr ""
+
+msgid "unlimited read/write"
+msgstr ""
+
+msgid "%1x read/write"
+msgstr ""
+
+msgid "CD-ROM drive properties"
+msgstr ""
+
+msgid "Floppy drive properties"
+msgstr ""
+
+msgid "Hard disk properties"
+msgstr ""
+
+msgid "MD DATA drive properties"
+msgstr ""
+
+msgid "Magneto-optical drive properties"
+msgstr ""
+
+msgid "Removable disk drive properties"
+msgstr ""
+
+msgid "Tape drive properties"
+msgstr ""
+
+msgid "FDC %1"
+msgstr ""
+
+msgid "Add a new CD-ROM drive"
+msgstr ""
+
+msgid "Add a new MD DATA drive"
+msgstr ""
+
+msgid "Add a new floppy drive"
+msgstr ""
+
+msgid "Add a new magneto-optical drive"
+msgstr ""
+
+msgid "Add a new removable disk drive"
+msgstr ""
+
+msgid "Add a new tape drive"
+msgstr ""
+
+msgid "No drives"
+msgstr ""
+
+msgid "No free channels"
+msgstr ""
+
+msgid "Parallel port"
+msgstr ""
+
+msgid "Mitsumi interface (hosted)"
+msgstr ""
+
+msgid "Mitsumi interface (Tandy VIS)"
+msgstr ""
+
+msgid "SONY CDU31A interface"
+msgstr ""
+
+msgid "SONY/Creative interface"
+msgstr ""
+
+msgid "TEAC CD-55A interface (8-bit)"
+msgstr ""
+
+msgid "TEAC CD-55A interface (16-bit)"
+msgstr ""
+
+msgid "Packet RAM"
+msgstr ""
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr ""
+
+msgid "ECC"
+msgstr ""
+
+msgid "Correctable error rate:"
+msgstr ""
+
+msgid " per hour"
+msgstr ""
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr ""
+
+msgid "Software &keyboard"
+msgstr ""
+
+msgid "Software Keyboard"
+msgstr ""
+
+msgid "Layout:"
+msgstr ""
+
+msgid "Auto (match machine)"
+msgstr ""
+
+msgid "Release All"
 msgstr ""

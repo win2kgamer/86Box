@@ -56,8 +56,8 @@
 /* ---- Global stubs ---- */
 int       dopause = 0;
 uint64_t  tsc = 0, TIMER_USEC = 1000;
-int       monitor_index_global = 0;
-monitor_t monitors[MONITORS_NUM];
+static monitor_t test_monitor;
+monitor_t *video_monitor_pending = &test_monitor;
 int       machines_count = 0, cpu_effective = 0, cpus_in_group = 0;
 int      romspresent[256] = { 0 };
 int      pci_switch = 0;
@@ -147,7 +147,17 @@ void timer_add(pc_timer_t *t, void (*cb)(void *), void *p, int start) { memset(t
 void timer_on_auto(pc_timer_t *t, double us) { (void) us; if (t) t->flags |= TIMER_ENABLED; }
 void timer_disable(pc_timer_t *t) { if (t) t->flags &= ~TIMER_ENABLED; }
 
-void video_inform_monitor(int type, const video_timings_t *t, int monitor_index) { (void) type; (void) t; (void) monitor_index; }
+uint32_t video_timing_generation = 1;
+void video_timing_update(video_timing_t *timing) { timing->generation = video_timing_generation; }
+void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor)
+{
+    if (timing) {
+        timing->desc       = desc;
+        timing->generation = video_timing_generation;
+    }
+    (void) type;
+    (void) monitor;
+}
 void video_clamp_vram(uint64_t fl, int *v) { (void) fl; (void) v; }
 int  monitor_edid            = 0;
 char monitor_edid_path[1024] = { 0 };
@@ -160,7 +170,7 @@ int svga_init(const device_t *d, svga_t *svga, void *priv, int memsize, void (*r
     (void) d;
     memset(svga, 0, sizeof(*svga));
     svga->priv             = priv;
-    svga->monitor          = &monitors[monitor_index_global];
+    svga->monitor          = video_monitor_pending;
     svga->vram_max         = (uint32_t) memsize;
     svga->vram_mask        = (uint32_t) memsize - 1u;
     svga->vram             = calloc(1, (size_t) memsize);
@@ -179,6 +189,19 @@ void svga_close(svga_t *svga) { free(svga->vram); free(svga->changedvram); }
 void svga_recalctimings(svga_t *svga) { if (svga->recalctimings_ex) svga->recalctimings_ex(svga); }
 void svga_out(uint16_t a, uint8_t v, void *p) { (void) a; (void) v; (void) p; }
 uint8_t svga_in(uint16_t a, void *p) { (void) a; (void) p; return 0; }
+/* No PC-98 display relay or companion sound board on the capture test rig. */
+const device_t pc98_wsn_sound_device = { 0 };
+void *device_add(const device_t *dev) { (void) dev; return NULL; }
+int pc98_gfx_mode(void) { return 0; }
+void pc98_gfx_mode_listen(void (*changed)(void *), void *priv) { (void) changed; (void) priv; }
+void pc98_wsn_snd_set_ctrl(void *p, uint8_t fm, uint8_t sys, uint8_t pcm)
+{
+    (void) p; (void) fm; (void) sys; (void) pcm;
+}
+int video_set_override(int val) { (void) val; return 0; }
+void video_force_resize_set_monitor(uint8_t res, monitor_t *mon) { (void) res; (void) mon; }
+void svga_set_override(svga_t *s, int val) { (void) s; (void) val; }
+
 void svga_set_ramdac_type(svga_t *s, int t) { (void) s; (void) t; }
 uint8_t  svga_read(uint32_t a, void *p) { (void) a; (void) p; return 0xff; }
 uint16_t svga_readw(uint32_t a, void *p) { (void) a; (void) p; return 0xffff; }
@@ -205,7 +228,13 @@ dbcs_font_t *fontdatksc5601 = NULL, *fontdatksc5601_user = NULL;
 cpu_state_t cpu_state;
 
 /* Voodoo 2D/3D stubs */
-void *voodoo_2d3d_card_init(int type) { (void) type; return calloc(1, sizeof(voodoo_t)); }
+void *voodoo_2d3d_card_init(int type, monitor_t *monitor)
+{
+    (void) type;
+    voodoo_t *voodoo = calloc(1, sizeof(*voodoo));
+    voodoo->monitor = monitor;
+    return voodoo;
+}
 void voodoo_card_close(voodoo_t *v) { free(v); }
 void voodoo_generate_filter_v1(voodoo_t *v) { (void) v; }
 void voodoo_threshold_check(voodoo_t *v) { (void) v; }
@@ -275,6 +304,12 @@ sound_in_remove_source(void (*mix)(int16_t *buffer, int frames, int rate, void *
     }
 }
 
+int64_t
+sound_in_line_lead_us(void)
+{
+    return 0;
+}
+
 /* ---- Deterministic UYVY test pattern host backend ---- */
 static uint8_t  g_pattern_uyvy[VIDEO_INPUT_WIDTH * VIDEO_INPUT_PAL_HEIGHT * 2u];
 static uint64_t g_pattern_seq = 1;
@@ -321,8 +356,9 @@ static bool  pat_acquire(void *c, uint64_t t, video_input_frame_t *out, void **r
 }
 static void pat_release(void *c, void *r) { (void) c; (void) r; }
 /* Source audio: a constant left/right pair. */
-static size_t pat_audio(void *c, int16_t *buf, size_t frames)
+static size_t pat_audio(void *c, int16_t *buf, size_t frames, uint64_t time_us)
 {
+    (void) time_us;
     static const int16_t levels[3][2] = { { 8000, -4000 }, { 6000, -2000 }, { 2000, 4000 } };
     const int16_t       *l = levels[pat_station(c) + 1];
     for (size_t i = 0; i < frames; ++i) {
@@ -696,14 +732,25 @@ test_voodoo3_pld(banshee_t *b)
     v3_vmi_write(b, 1u, 0x00u);
     assert(v3_vmi_read(b, 1u) == 0x80u);
 
-    /* Reg 0: mode bits 3:0 R/W; bit 5 = video valid, bit 4 = last field odd. */
+    /* Reg 0: mode bits 3:0 R/W; bit 5 = VMI stream active, bit 4 = last field odd. */
+    const uint8_t  saved_oena = b->vpx.direct[0xf2];
+    const uint16_t saved_mux  = b->vpx.fp[0x154];
+    const uint8_t  saved_llc  = b->vpx.direct[0xaa];
+    const uint8_t  saved_tm   = b->vpx.timing_mode;
     v3_vmi_write(b, 0u, 0xf6u);
-    b->vpx.signal     = false;
-    b->vmi_last_even  = true;
+    b->vpx.direct[0xf2] = 0x00u;
+    b->vmi_last_even    = true;
     assert(v3_vmi_read(b, 0u) == 0x06u);
-    b->vpx.signal     = true;
-    b->vmi_last_even  = false;
+    b->vpx.direct[0xf2] = 0x09u;
+    b->vpx.direct[0xaa] = 0x00u;
+    b->vpx.fp[0x154]    = 0x200u;
+    b->vpx.timing_mode  = 0u;
+    b->vmi_last_even    = false;
     assert(v3_vmi_read(b, 0u) == (0x06u | 0x20u | 0x10u));
+    b->vpx.direct[0xf2] = saved_oena;
+    b->vpx.fp[0x154]    = saved_mux;
+    b->vpx.direct[0xaa] = saved_llc;
+    b->vpx.timing_mode  = saved_tm;
     v3_vmi_write(b, 0u, 0x00u);
 
     /* A read with the host interface disabled does not drive the data lines. */
@@ -910,6 +957,7 @@ test_voodoo3_tuner(bool pal)
 {
     strcpy(g_cfg_bios, pal ? "voodoo3_3500_agp_pal" : "voodoo3_3500_agp_ntsc");
     video_input_standard = pal ? VIDEO_INPUT_PAL : VIDEO_INPUT_NTSC;
+    video_input_rf_channel = pal ? 2 : 3;
     video_input_set_emu_time_override(true, 1000);
     banshee_t *b = v3_3500_agp_bios_init(&voodoo_3_3500_agp_device);
     video_input_apply();
@@ -929,8 +977,19 @@ test_voodoo3_tuner(bool pal)
     banshee_ext_outl(Video_vidInFormat, (1u << 14) | (6u << 1), b);
 
     assert(sw_tuner_status(&pins) == 0x80);
+    memset(b->svga.vram + buf, 0, VIDEO_INPUT_WIDTH * 2u);
     banshee_vmi_poll(b);
-    assert(!b->vpx.signal && b->vmi_last_buf == 3);
+    /* Untuned RF still captures live snow into VMI buffers so the overlay flips,
+       while vpx.signal stays false for autoscan. */
+    assert(!b->vpx.signal && b->vmi_last_buf == 0);
+    bool snow_nonzero = false;
+    for (size_t i = 0; i < VIDEO_INPUT_WIDTH * 2u; i++) {
+        if (b->svga.vram[buf + i] != 0) {
+            snow_nonzero = true;
+            break;
+        }
+    }
+    assert(snow_nonzero);
     sw_msp_write(&pins, 0x10, 0x20, 1);
     assert(sw_msp_read(&pins, 0x11, 0x7e) == 0);
 
@@ -943,6 +1002,9 @@ test_voodoo3_tuner(bool pal)
     video_input_set_emu_time_override(true, 2024);
     assert(sw_tuner_status(&pins) == 0x42);
 
+    /* Let channel-switch lock-in trouble settle over 18 fields, then check clean video. */
+    for (int f = 0; f < 18; f++)
+        banshee_vmi_poll(b);
     const unsigned odd = b->vin_odd;
     banshee_vmi_poll(b);
     assert(b->vpx.signal && b->vpx.pal == pal && b->vmi_last_buf == 0);
@@ -964,13 +1026,22 @@ test_voodoo3_tuner(bool pal)
     assert(sw_tuner_status(&pins) == 0x40);
     memset(b->svga.vram + buf, 0, VIDEO_INPUT_WIDTH * 2u);
     banshee_vmi_poll(b);
-    assert(!b->vpx.signal && b->svga.vram[buf] == 0);
+    assert(!b->vpx.signal);
+    snow_nonzero = false;
+    for (size_t i = 0; i < VIDEO_INPUT_WIDTH * 2u; i++) {
+        if (b->svga.vram[buf + i] != 0) {
+            snow_nonzero = true;
+            break;
+        }
+    }
+    assert(snow_nonzero);
     memset(audio, 0, sizeof(audio));
     g_line_in_mix(audio, 16, 48000, g_line_in_priv);
     assert(audio[0] == 0 && audio[31] == 0);
 
     sw_vpx_write_fp(&pins, 0x21, 0x225); /* Composite on VIN2. */
-    banshee_vmi_poll(b);
+    for (int f = 0; f < 19; f++)
+        banshee_vmi_poll(b);
     assert(b->vpx.signal && b->svga.vram[buf] == g_pattern_uyvy[0]);
 
     /* A valid PLL stays locked after the VM's source is disconnected. */
@@ -982,6 +1053,7 @@ test_voodoo3_tuner(bool pal)
 
     banshee_close(b);
     video_input_set_emu_time_override(false, 0);
+    video_input_rf_channel = 0;
     video_input_standard = VIDEO_INPUT_NTSC;
 }
 
@@ -1018,13 +1090,23 @@ test_voodoo3_fm_radio(const char *bios)
     assert(sw_msp_read(&pins, 0x11, 0x7e) == 0); /* no TV carrier in FM mode */
     assert(sw_msp_read(&pins, 0x11, 0x200) == 0);
 
+    /* Untuned FM produces audible interstation static once SCART1 is unmuted. */
+    sw_msp_write(&pins, 0x12, 0x0a, 0x0320);
+    sw_msp_write(&pins, 0x12, 0x07, 0x7303);
+    int16_t audio[480 * 2] = { 0 };
+    g_line_in_mix(audio, 480, 48000, g_line_in_priv);
+    int static_peak = 0;
+    for (int i = 0; i < 480 * 2; i++)
+        static_peak = abs(audio[i]) > static_peak ? abs(audio[i]) : static_peak;
+    assert(static_peak > 500);
+
     /* 101.1 MHz: divider 1788 (6FCh), 101.05 MHz, 50 kHz low: full strength. */
     sw_tuner_write(&pins, (const uint8_t[]) { 0xce, 0xac, 0x06, 0xfc }, 4);
     video_input_set_emu_time_override(true, 5000);
     assert(sw_tuner_status(&pins) == 0x64);
-    /* P0 set: the ADC reads the AFC, one 62.5 kHz step low of centre. */
+    /* P0 selects AFC. Tuning 50 kHz low raises the centre code from 2 to 3. */
     sw_tuner_write(&pins, (const uint8_t[]) { 0x8e, 0xa5 }, 2);
-    assert(sw_tuner_status(&pins) == 0x69);
+    assert(sw_tuner_status(&pins) == 0x6b);
 
     /* Autodetection does not find FM radio; STATUS shows the pilot. */
     sw_msp_write(&pins, 0x10, 0x20, 1);
@@ -1037,7 +1119,7 @@ test_voodoo3_fm_radio(const char *bios)
     /* The tone reaches SCART1 at 0 dB (7303h, as the driver unmutes). */
     sw_msp_write(&pins, 0x12, 0x0a, 0x0320);
     sw_msp_write(&pins, 0x12, 0x07, 0x7303);
-    int16_t audio[480 * 2] = { 0 };
+    memset(audio, 0, sizeof(audio));
     g_line_in_mix(audio, 480, 48000, g_line_in_priv);
     int peak_l = 0;
     int peak_r = 0;
@@ -1085,12 +1167,25 @@ v3_tune_and_check(banshee_t *b, const i2c_pins_t *pins, uint16_t divider, uint64
 
     memset(b->svga.vram + buf, 0, row);
     banshee_vmi_poll(b);
-    banshee_vmi_poll(b);
+    if (station >= 0) {
+        /* First field after switching shows lock-in trouble rather than pristine video. */
+        assert(memcmp(b->svga.vram + buf, g_station_uyvy[station], row) != 0);
+    }
+    for (int f = 0; f < 18; f++)
+        banshee_vmi_poll(b);
     assert(b->vpx.signal == (station >= 0));
-    if (station >= 0)
+    if (station >= 0) {
         assert(memcmp(b->svga.vram + buf, g_station_uyvy[station], row) == 0);
-    else
-        assert(b->svga.vram[buf] == 0);
+    } else {
+        bool snow_nonzero = false;
+        for (size_t i = 0; i < row; i++) {
+            if (b->svga.vram[buf + i] != 0) {
+                snow_nonzero = true;
+                break;
+            }
+        }
+        assert(snow_nonzero);
+    }
 
     sw_msp_write(pins, 0x10, 0x20, 1);
     assert(sw_msp_read(pins, 0x11, 0x7e) == (station >= 0 ? 2 : 0));
@@ -1146,8 +1241,8 @@ test_voodoo3_tv_stations(void)
 
     /* Composite still has the VM's video input. */
     sw_vpx_write_fp(&pins, 0x21, 0x225);
-    banshee_vmi_poll(b);
-    banshee_vmi_poll(b);
+    for (int f = 0; f < 19; f++)
+        banshee_vmi_poll(b);
     assert(b->vpx.signal && b->svga.vram[0x100000] == g_pattern_uyvy[0]);
     sw_vpx_write_fp(&pins, 0x21, 0x224);
 
@@ -1162,7 +1257,8 @@ test_voodoo3_tv_stations(void)
     now += 2000;
     video_input_set_emu_time_override(true, now);
     assert(sw_tuner_status(&pins) == 0x42);
-    banshee_vmi_poll(b);
+    for (int f = 0; f < 18; f++)
+        banshee_vmi_poll(b);
     const unsigned odd = b->vin_odd;
     memset(b->svga.vram + 0x100000, 0, VIDEO_INPUT_WIDTH * 2u);
     banshee_vmi_poll(b);
@@ -1184,6 +1280,7 @@ test_voodoo3_tuner_system(bool pal_board, int standard, uint32_t station_khz, ui
 {
     strcpy(g_cfg_bios, pal_board ? "voodoo3_3500_agp_pal" : "voodoo3_3500_agp_ntsc");
     video_input_standard = standard;
+    video_input_rf_channel = video_input_rf_default_channel(standard);
     video_input_set_emu_time_override(true, 1000);
     banshee_t *b = v3_3500_agp_bios_init(&voodoo_3_3500_agp_device);
     video_input_apply();
@@ -1215,6 +1312,7 @@ test_voodoo3_tuner_system(bool pal_board, int standard, uint32_t station_khz, ui
 
     banshee_close(b);
     video_input_set_emu_time_override(false, 0);
+    video_input_rf_channel = 0;
     video_input_standard = VIDEO_INPUT_NTSC;
 }
 
@@ -1224,7 +1322,7 @@ test_voodoo3_tuner_systems(void)
     /* NTSC board: Argentina's PAL-N and Japan's J1 (at the US IF); not B. */
     test_voodoo3_tuner_system(false, VIDEO_INPUT_PAL_N, 61250, 45750, true, 2);
     test_voodoo3_tuner_system(false, VIDEO_INPUT_NTSC_M_JP, 91250, 45750, true, 2);
-    test_voodoo3_tuner_system(false, VIDEO_INPUT_PAL_B, 48250, 45750, false, 0);
+    test_voodoo3_tuner_system(false, VIDEO_INPUT_PAL_B, 55250, 45750, false, 0);
     /* PAL board: UHF 36 in G and SECAM G; not I, K or L. */
     test_voodoo3_tuner_system(true, VIDEO_INPUT_PAL_G, 591250, 38900, true, 3);
     test_voodoo3_tuner_system(true, VIDEO_INPUT_SECAM_G, 591250, 38900, true, 3);
@@ -1276,6 +1374,7 @@ test_cirrus_gd5446(void)
 
     i2c_pins_t pins = { cl_i2c_set, cl_i2c_get_scl, cl_i2c_get_sda, g };
     program_vpx_640x240_ntsc(&pins);
+    sw_vpx_write_fp(&pins, 0x21, 0x225); /* Composite on VIN2. */
 
     /* Configure GD5446 V-Port capture:
      * Buf1 = 0x100000 (dword 0x40000), Buf2 = 0x200000 (dword 0x80000)
@@ -1361,6 +1460,7 @@ test_cirrus_gd5480(void)
     video_input_sync_active();
     i2c_pins_t pins = { cl_i2c_set, cl_i2c_get_scl, cl_i2c_get_sda, g };
     program_vpx_640x240_ntsc(&pins);
+    sw_vpx_write_fp(&pins, 0x21, 0x225); /* Composite on VIN2. */
 
     /* Independent addressing (CR66[6]=1), CB1=0x100000, CB2=0x200000, CB3=0x300000
      * Dword pitch = 1280/4 = 320 (0x140 -> CR67=0x40, CR66[4]=1; CR6B=0x40, CR6A[4]=1) */
@@ -1952,11 +2052,20 @@ test_saa7114_capture(void)
     sw_i2c_stop(&pins);
     memset(b->svga.vram + buf, 0, VIDEO_INPUT_WIDTH * 2u);
     banshee_vmi_poll(b);
-    assert(b->svga.vram[buf] == 0);
+    bool saa_snow = false;
+    for (size_t i = 0; i < VIDEO_INPUT_WIDTH * 2u; i++) {
+        if (b->svga.vram[buf + i] != 0) {
+            saa_snow = true;
+            break;
+        }
+    }
+    assert(saa_snow);
 
     video_input_set_emu_time_override(true, 1000);
     sw_tuner_write(&pins, (const uint8_t[]) { 0x06, 0xb0, 0x8e, 0xa0 }, 4);
     video_input_set_emu_time_override(true, 2024);
+    for (int f = 0; f < 18; f++)
+        banshee_vmi_poll(b);
     banshee_vmi_poll(b);
     assert(memcmp(b->svga.vram + buf, g_pattern_uyvy, VIDEO_INPUT_WIDTH * 2u) == 0);
     video_input_set_emu_time_override(false, 0);

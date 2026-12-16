@@ -37,15 +37,37 @@
  *
  *          The I2C master works in both its software (SCL/SDA) and
  *          hardware modes (the 878A's NOSTART/NOSTOP too); on the bus is
- *          a blank 256-byte 24C02 at A0h, as the boards' ID EEPROM, which
- *          the 878A reads its subsystem IDs from at reset, and a Philips
+ *          a 256-byte 24C02 at A0h, as the boards' ID EEPROM, which the
+ *          878A reads its subsystem IDs from at reset, and a Philips
  *          tuner wired to IFORM MUXSEL 2. The 24-bit GPIO port has output
- *          enables and unconnected inputs that read zero.
+ *          enables; its inputs carry the Pinnacle boards' tuner ID strap
+ *          (GPIO[15:10]) and otherwise read zero.
+ *
+ *          The 878A's "Board" option: Generic leaves the EEPROM blank
+ *          (subsystem 0000:0000, so AVerMedia's INF installs its no-tuner
+ *          driver); AVerMedia AVerTV GO gives it AVerMedia's subsystem IDs
+ *          and tuner bytes (41h/42h), and drops the Pinnacle straps. With
+ *          the "FM radio" option it is the AVerTV GO with FM (1461:0007,
+ *          an FM1236 MK2: AVerTV's radio tunes it in FM mode), without it
+ *          the plain AVerTV GO (1461:0008, an FI1236 MK2).
  *
  *          Audio: as on the boards, the source's audio leaves the card on
  *          its audio out, cabled to the sound card's line in; with the
  *          audio multiplexer not modelled (nothing on the GPIO port), the
  *          audio follows the selected video input.
+ *
+ *          FM radio (the "FM radio" option, a board such as the Pinnacle
+ *          PCTV Pro): GPIO 5 is tied low, which the drivers read as the
+ *          radio being fitted (on the AVerTV GO, the EEPROM says it), and
+ *          the tuner, an FM model as its ID strap or EEPROM says (an FM1236
+ *          or a 38.9 MHz IF FM tuner), receives the VM's
+ *          virtual FM stations (fm_radio.h) in FM mode (port P2 set, low
+ *          band, 10.7 MHz IF); its status byte reports the field strength
+ *          (P0 clear) or the AFC (P0 set). While the tuner is in FM mode
+ *          the audio out carries the station instead of the video input's
+ *          audio, as the boards' audio multiplexer does when a radio
+ *          application selects the radio. The 878A's audio A/D does not
+ *          hear the radio.
  *
  *          The 878A's function 1 is its audio DMA. The A/D path digitizes
  *          the source's audio (A_SEL 0, the board's TV audio; the other
@@ -84,6 +106,7 @@
 #include <86box/pci.h>
 #include <86box/plat_unused.h>
 #include <86box/sound.h>
+#include <86box/fm_radio.h>
 #include <86box/vid_capture.h>
 #include <86box/vid_philips_tuner.h>
 #include <86box/vid_video_input.h>
@@ -155,6 +178,10 @@
 #define BT_TUNER_ADDR  0x61 /* C2h/C3h, Philips AS pin floating */
 #define BT_TUNER_MUX   2
 
+/* The 878A's boards (its "Board" option) */
+#define BT_BOARD_GENERIC 0 /* blank EEPROM, Pinnacle tuner ID strap */
+#define BT_BOARD_AVERTV  1 /* AVerMedia AVerTV GO, 1461:0007 (FM) or 0008 */
+
 typedef struct bt_tok_t {
     uint8_t  line; /* 1: a line of data; 0: a status marker */
     uint8_t  code; /* the marker's FIFO status code */
@@ -210,6 +237,8 @@ typedef struct bt848_t {
     void            *eeprom;
     uint8_t          eeprom_data[256];
     philips_tuner_t *tuner;
+    bool             fm_radio; /* the board has the FM radio (PCTV Pro) */
+    int              board;    /* BT_BOARD_*: the 878A's board, its subsystem IDs */
 
     bt_risc_t video;
     bt_risc_t audio;
@@ -374,10 +403,21 @@ bt_risc_feed(bt_risc_t *r)
         bt_q_flush(r);
 }
 
+/* Bits 19:16 set the RISC status bits and bits 23:20 reset them. The bits
+   given both count instead: the Conexant reference WDM driver (cxvcap, as in
+   AVerMedia's Bt848.sys) ends every field with set and reset both 0Fh and
+   reads RISCS as a field counter, after starting it at 0Fh with set alone. */
 static void
 bt_risc_status(bt_risc_t *r, uint32_t ins)
 {
-    r->riscs = (r->riscs & ~((ins >> 20) & 0x0f)) | ((ins >> 16) & 0x0f);
+    const uint8_t set   = (ins >> 16) & 0x0f;
+    const uint8_t reset = (ins >> 20) & 0x0f;
+    const uint8_t count = set & reset;
+    uint8_t       s     = r->riscs;
+
+    if (count)
+        s = (s & ~count) | ((((s | ~count) & 0x0f) + 1) & count);
+    r->riscs = (s & ~(reset & ~count)) | (set & ~count);
     if (ins & (1u << 24))
         r->int_stat |= INT_RISCI;
 }
@@ -1227,7 +1267,8 @@ bt_audio_digitize(bt848_t *dev, uint32_t n, double rate)
     const uint32_t ctl   = dev->audio.dma_ctl;
     const int      bytes = (ctl & DMA_DA_SBR) ? 1 : 2;
     const bool     adc   = !(ctl & DMA_A_PWRDN) && ((ctl >> DMA_A_SEL_SHIFT) & 0x03) == 0;
-    const bool     live  = bt_video_input_enabled(dev);
+    /* The audio multiplexer gives the radio to the audio out, not the A/D. */
+    const bool     live  = !philips_tuner_radio_receiver(dev->tuner) && bt_video_input_enabled(dev);
     int16_t        in[256 * 2];
 
     /* The n samples are the last n sample periods' worth of input. */
@@ -1306,7 +1347,8 @@ bt_audio_timer(void *priv)
     bt_update_irq(dev);
 }
 
-/* The audio out, cabled to the sound cards' line in. */
+/* The audio out, cabled to the sound cards' line in. While the tuner is in
+   FM mode it carries the radio station the tuner receives. */
 static void
 bt_line_out_mix(int16_t *buffer, int frames, int rate, void *priv)
 {
@@ -1315,15 +1357,20 @@ bt_line_out_mix(int16_t *buffer, int frames, int rate, void *priv)
 
     if ((frames <= 0) || (rate <= 0))
         return;
-    const bool live = bt_video_input_enabled(dev);
+    fm_radio_receiver_t *rx   = philips_tuner_radio_receiver(dev->tuner);
+    const bool           live = rx || bt_video_input_enabled(dev);
     for (int done = 0; done < frames;) {
         const int n = ((frames - done) > 256) ? 256 : (frames - done);
 
-        /* heard when the sound core plays this part of its line-in block */
-        const int64_t lead = sound_in_line_lead_us() + ((int64_t) done * 1000000) / rate;
+        if (rx)
+            fm_radio_receiver_read(rx, in, (size_t) n, (uint32_t) rate);
+        else {
+            /* heard when the sound core plays this part of its line-in block */
+            const int64_t lead = sound_in_line_lead_us() + ((int64_t) done * 1000000) / rate;
 
-        if (!video_input_consumer_audio_read(dev->input.consumer, &dev->line_in, in, n, (uint32_t) rate, lead))
-            return;
+            if (!video_input_consumer_audio_read(dev->input.consumer, &dev->line_in, in, n, (uint32_t) rate, lead))
+                return;
+        }
         if (live) {
             for (int i = 0; i < n * 2; i++) {
                 const int32_t m = buffer[done * 2 + i] + in[i];
@@ -1336,6 +1383,50 @@ bt_line_out_mix(int16_t *buffer, int frames, int rate, void *priv)
 }
 
 /* --- Registers ----------------------------------------------------------- */
+
+/* The GPIO inputs: GPIO[15:10] strapped with the tuner ID of the Pinnacle
+   and miro boards, which their drivers read with the pins as inputs (the
+   Pinnacle Studio PCTV drivers; bttv's miro_pinnacle_gpio). The ID picks
+   the tuner's I2C address, band switching and IF, and among the FM tuners
+   at C2h with Philips band switching are 17, for a 38.9 MHz IF, and 19, an
+   FM1236 at 45.75 MHz: the board's tuner for the VM's video standard.
+   GPIO 5 is the radio strap: tied to ground on a board with the FM radio,
+   so that it reads low even when driven high (Pinnacle PCTVHW.DLL
+   pctvReadRadioCode drives it high and reads it back; bttv reads it as an
+   input), and pulled up otherwise. The other inputs read zero. */
+static uint32_t
+bt_gpio_strap(const bt848_t *dev)
+{
+    const uint32_t radio = dev->fm_radio ? 0x00 : 0x20;
+
+    /* AVerMedia boards keep the tuner type in the EEPROM: nothing is
+       strapped (GPIO 16, the remote control's key down, stays low) */
+    if (dev->board == BT_BOARD_AVERTV)
+        return 0;
+
+    switch (video_input_standard) {
+        case VIDEO_INPUT_NTSC_M:
+        case VIDEO_INPUT_NTSC_M_JP:
+        case VIDEO_INPUT_NTSC_KR:
+        case VIDEO_INPUT_PAL_M:
+        case VIDEO_INPUT_PAL_N:
+        case VIDEO_INPUT_PAL_NC:
+            return (19 << 10) | radio;
+        default:
+            return (17 << 10) | radio;
+    }
+}
+
+static uint32_t
+bt_gpio_read(const bt848_t *dev)
+{
+    uint32_t ret = (dev->gpio_out & dev->gpio_oe) | (bt_gpio_strap(dev) & ~dev->gpio_oe);
+
+    /* the grounded radio strap wins over the pin's output (Pinnacle) */
+    if (dev->fm_radio && (dev->board == BT_BOARD_GENERIC))
+        ret &= ~0x20;
+    return ret & 0x00ffffff;
+}
 
 static uint32_t
 bt_video_read(bt848_t *dev, uint32_t addr)
@@ -1394,7 +1485,7 @@ bt_video_read(bt848_t *dev, uint32_t addr)
             break;
     }
     if ((addr >= 0x200) && (addr < 0x300))
-        return dev->gpio_out & dev->gpio_oe & 0x00ffffff;
+        return bt_gpio_read(dev);
 
     return 0;
 }
@@ -1809,8 +1900,25 @@ bt_init(const device_t *info)
     dev->i2c_gpio = i2c_gpio_init("bt848_i2c");
     void *bus = i2c_gpio_get_bus(dev->i2c_gpio);
     memset(dev->eeprom_data, 0x00, sizeof(dev->eeprom_data));
+    dev->board    = bt_is878(dev) ? device_get_config_int("board") : BT_BOARD_GENERIC;
+    dev->fm_radio = !!device_get_config_int("fm_radio");
+    if (dev->board == BT_BOARD_AVERTV) {
+        /* AVerTV GO with FM (1461:0007) or without (1461:0008); the
+           subsystem IDs at FCh-FFh are uploaded at reset. The tuner bytes:
+           41h is the brand (bits 2:0, 0 = Philips), a version (bits 4:3, 1
+           = the FM model) and a family (bits 6:5, 2 = MK2); 42h bits 7:4
+           the system (0 = NTSC). averapi.dll reads 48h as the FM1236 MK2
+           and tunes its radio (C2h, 50 kHz steps, port P2); Bt848.sys
+           takes both as a Philips (bands A0h/90h/30h, control CEh). */
+        dev->eeprom_data[0x41] = dev->fm_radio ? 0x48 : 0x40;
+        dev->eeprom_data[0x42] = 0x00;
+        dev->eeprom_data[0xfc] = 0x00;
+        dev->eeprom_data[0xfd] = dev->fm_radio ? 0x07 : 0x08;
+        dev->eeprom_data[0xfe] = 0x14;
+        dev->eeprom_data[0xff] = 0x61;
+    }
     dev->eeprom = i2c_eeprom_init(bus, BT_EEPROM_ADDR, dev->eeprom_data, sizeof(dev->eeprom_data), 1);
-    dev->tuner  = philips_tuner_init(bus, BT_TUNER_ADDR, PHILIPS_TUNER_AUTO, dev->input.consumer);
+    dev->tuner  = philips_tuner_init(bus, BT_TUNER_ADDR, PHILIPS_TUNER_AUTO, dev->input.consumer, dev->fm_radio);
 
     mem_mapping_add(&dev->mmio[0], 0, 0, bt_mmio0_readb, bt_mmio0_readw, bt_mmio0_readl,
                     bt_mmio0_writeb, bt_mmio0_writew, bt_mmio0_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
@@ -1852,7 +1960,56 @@ bt_close(void *priv)
     free(dev);
 }
 
-#define BT_DEVICE(dev_name, full_name, int_name, loc)     \
+static const device_config_t bt_config[] = {
+    // clang-format off
+    {
+        .name           = "fm_radio",
+        .description    = "FM radio",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+static const device_config_t bt878_config[] = {
+    // clang-format off
+    {
+        .name           = "board",
+        .description    = "Board",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = BT_BOARD_GENERIC,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Generic",             .value = BT_BOARD_GENERIC },
+            { .description = "AVerMedia AVerTV GO", .value = BT_BOARD_AVERTV  },
+            { .description = ""                                               }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "fm_radio",
+        .description    = "FM radio",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+#define BT_DEVICE(dev_name, full_name, int_name, loc, cfg) \
     const device_t dev_name = {                          \
         .name          = full_name,                      \
         .internal_name = int_name,                       \
@@ -1864,10 +2021,10 @@ bt_close(void *priv)
         .available     = NULL,                           \
         .speed_changed = NULL,                           \
         .force_redraw  = NULL,                           \
-        .config        = NULL                    \
+        .config        = (cfg)                           \
     }
 
-BT_DEVICE(bt848_device, "Brooktree Bt848", "bt848", BT_BT848);
-BT_DEVICE(bt848a_device, "Brooktree Bt848A", "bt848a", BT_BT848A);
-BT_DEVICE(bt849a_device, "Brooktree Bt849A", "bt849a", BT_BT849A);
-BT_DEVICE(cx878a_device, "Conexant Fusion 878A", "cx878a", BT_878A);
+BT_DEVICE(bt848_device, "Brooktree Bt848", "bt848", BT_BT848, bt_config);
+BT_DEVICE(bt848a_device, "Brooktree Bt848A", "bt848a", BT_BT848A, bt_config);
+BT_DEVICE(bt849a_device, "Brooktree Bt849A", "bt849a", BT_BT849A, bt_config);
+BT_DEVICE(cx878a_device, "Conexant Fusion 878A", "cx878a", BT_878A, bt878_config);

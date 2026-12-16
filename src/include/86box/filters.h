@@ -446,6 +446,33 @@ sb_iir(int c, int i, double NewSample)
     return y[c][i][0];
 }
 
+/* The DAC interpolation filter of the Crystal CS4231 and later codecs, for
+   the Sound Blaster Pro interface of the CS4232 and later, which plays
+   through the codec's DAC. The filter scales with the sample rate (flat to
+   0.40 Fs, -3.5 dB at 0.46 Fs, -10.5 dB at 0.50 Fs), so one biquad running
+   at the sample rate has fixed coefficients; fitted to the datasheet curve,
+   within 0.6 dB up to 0.50 Fs. Its state is z[2] per channel. */
+static inline double
+crystal_dac_iir(double *z, double NewSample)
+{
+    static const double ACoef[NCoef + 1] = {
+        0.67423744,
+        1.57015380,
+        0.91413751
+    };
+    static const double BCoef[NCoef + 1] = {
+        1.0,
+        1.54969015,
+        0.60883861
+    };
+    const double out = (ACoef[0] * NewSample) + z[0];
+
+    z[0] = filter_flush((ACoef[1] * NewSample) - (BCoef[1] * out) + z[1]);
+    z[1] = filter_flush((ACoef[2] * NewSample) - (BCoef[2] * out));
+
+    return out;
+}
+
 #undef NCoef
 #define NCoef      1
 #define SB16_NCoef 51
@@ -461,36 +488,6 @@ fir_all_zero(int *zeros, const double NewSample)
         (*zeros)++;
 
     return *zeros > SB16_NCoef;
-}
-
-extern double low_fir_sb16_coef[SB16_NCoef];
-
-static inline double
-low_fir_sb16(int i, double NewSample)
-{
-    static double x[2][SB16_NCoef + 1]; // input samples
-    static int    zeros[2] = { SB16_NCoef + 1, SB16_NCoef + 1 };
-    static int    pos    = 0;
-    double        out    = 0.0;
-    int           n;
-
-    /* Calculate the new output */
-    x[i][pos] = NewSample;
-
-    if (!fir_all_zero(&zeros[i], NewSample)) {
-        for (n = 0; n < ((SB16_NCoef + 1) - pos) && n < SB16_NCoef; n++)
-            out += low_fir_sb16_coef[n] * x[i][n + pos];
-        for (; n < SB16_NCoef; n++)
-            out += low_fir_sb16_coef[n] * x[i][(n + pos) - (SB16_NCoef + 1)];
-    }
-
-    if (i == 1) {
-        pos++;
-        if (pos > SB16_NCoef)
-            pos = 0;
-    }
-
-    return out;
 }
 
 extern double low_fir_ad1848_coef[SB16_NCoef];
@@ -512,66 +509,6 @@ low_fir_ad1848(int i, double NewSample)
             out += low_fir_ad1848_coef[n] * x[i][n + pos];
         for (; n < SB16_NCoef; n++)
             out += low_fir_ad1848_coef[n] * x[i][(n + pos) - (SB16_NCoef + 1)];
-    }
-
-    if (i == 1) {
-        pos++;
-        if (pos > SB16_NCoef)
-            pos = 0;
-    }
-
-    return out;
-}
-
-extern double low_fir_ess_dac2_coef[SB16_NCoef];
-
-static inline double
-low_fir_ess_dac2(int i, double NewSample)
-{
-    static double x[2][SB16_NCoef + 1]; // input samples
-    static int    zeros[2] = { SB16_NCoef + 1, SB16_NCoef + 1 };
-    static int    pos    = 0;
-    double        out    = 0.0;
-    int           n;
-
-    /* Calculate the new output */
-    x[i][pos] = NewSample;
-
-    if (!fir_all_zero(&zeros[i], NewSample)) {
-        for (n = 0; n < ((SB16_NCoef + 1) - pos) && n < SB16_NCoef; n++)
-            out += low_fir_ess_dac2_coef[n] * x[i][n + pos];
-        for (; n < SB16_NCoef; n++)
-            out += low_fir_ess_dac2_coef[n] * x[i][(n + pos) - (SB16_NCoef + 1)];
-    }
-
-    if (i == 1) {
-        pos++;
-        if (pos > SB16_NCoef)
-            pos = 0;
-    }
-
-    return out;
-}
-
-extern double low_fir_pas16_coef[SB16_NCoef];
-
-static inline double
-low_fir_pas16(const int i, const double NewSample)
-{
-    static double x[2][SB16_NCoef + 1]; // input samples
-    static int    zeros[2] = { SB16_NCoef + 1, SB16_NCoef + 1 };
-    static int    pos = 0;
-    double        out = 0.0;
-    int           n;
-
-    /* Calculate the new output */
-    x[i][pos] = NewSample;
-
-    if (!fir_all_zero(&zeros[i], NewSample)) {
-        for (n = 0; n < ((SB16_NCoef + 1) - pos) && n < SB16_NCoef; n++)
-            out += low_fir_pas16_coef[n] * x[i][n + pos];
-        for (; n < SB16_NCoef; n++)
-            out += low_fir_pas16_coef[n] * x[i][(n + pos) - (SB16_NCoef + 1)];
     }
 
     if (i == 1) {

@@ -430,8 +430,6 @@ opti930_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     optimc_t *optimc = (optimc_t *) priv;
 
-    sound_source_set_rate(optimc->src_wss, (optimc->ad1848.enable && optimc->ad1848.freq > 0) ? (double) optimc->ad1848.freq : 0.0);
-
     if (((optimc->max_reg == 11) && (optimc->regs[3] & 0x4)) || ((optimc->max_reg == 25) && !(optimc->regs[3] & 0x4)))
         return;
 
@@ -468,8 +466,6 @@ static void
 optimc_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     optimc_t *optimc = (optimc_t *) priv;
-
-    sound_source_set_rate(optimc->src_wss, (optimc->ad1848.enable && optimc->ad1848.freq > 0) ? (double) optimc->ad1848.freq : 0.0);
 
     if (optimc->regs[3] & 0x4)
         return;
@@ -1368,6 +1364,7 @@ optimc_init(const device_t *info)
     sound_source_set_label(optimc->sb->src_snd, "Sound Blaster");
     }
     optimc->ad1848.clock   = sound_source_get_pos_ptr(optimc->src_wss);
+    ad1848_set_source(&optimc->ad1848, optimc->src_wss);
     optimc->sb->dsp.clock = sound_source_get_pos_ptr(optimc->sb->src_snd);
     sound_in_add_split_handler(optimc_put_buffer, optimc);
     sound_in_start_input();
@@ -1443,7 +1440,8 @@ optimc_init(const device_t *info)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude: 0 to -46.5 dB in 1.5 dB steps (82C931 data sheet, master volume) */
+        attenuation = pow(10, attenuation / 20);
 
         opti930_vols_5bits[c] = (attenuation * 65536);
     }
@@ -1459,9 +1457,10 @@ optimc_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, 0 to 3 dB would all give 1 */
+        attenuation = pow(10, attenuation / 20);
 
-        optimc_input_gain_vols_4bits[c] = (int) (attenuation);
+        optimc_input_gain_vols_4bits[c] = attenuation;
     }
 
     /* OPTi 929 SBPro codec has a nondefeatable lowpass filter */

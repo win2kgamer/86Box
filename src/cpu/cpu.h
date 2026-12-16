@@ -685,6 +685,8 @@ extern int cpu_rom_prefetch_cycles;
 extern int cpu_mca_bus;
 extern int io_waitstates;
 extern int reg_op_waitstates;
+extern int cpu_dram_line_fill;
+extern void cpu_set_dram_burst(int clocks);
 extern int cpu_old_paging;
 extern int cpu_cache_int_enabled;
 extern int cpu_cache_ext_enabled;
@@ -884,6 +886,9 @@ extern int soft_reset_387;
 
 extern int reset_on_hlt;
 extern int hlt_reset_pending;
+/* Called when HLT stops the CPU, for boards that act on the halt cycle. */
+extern void (*hlt_hook)(void *priv);
+extern void  *hlt_hook_priv;
 
 extern cyrix_t cyrix;
 
@@ -1185,6 +1190,8 @@ extern int fpu_ferr;
    it to a 8259 installs this, and NULL leaves it on the CPU's NMI input. */
 extern void (*fpu_int_line)(int level);
 extern void fpu_int_set(int level);
+
+extern int fpu_irq;
 
 extern int in_lock;
 

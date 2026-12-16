@@ -49,6 +49,7 @@
 #include <86box/snd_sb.h>
 #include <86box/plat_unused.h>
 #include <86box/snd_azt2316a.h>
+#include <86box/snd_pc98_opn.h>
 
 #define PNP_ROM_SB_16_PNP_NOIDE  "roms/sound/creative/CT2941 PnP.BIN"
 #define PNP_ROM_SB_16_PNP_IDE    "roms/sound/creative/CTL0024A.BIN" /* CT2940 */
@@ -250,46 +251,6 @@ sb_log(const char *fmt, ...)
 #    define sb_log(fmt, ...)
 #endif
 
-double low_fir_ess_dac2_coef[SB16_NCoef];
-
-static __inline double
-sinc(double x)
-{
-    return sin(M_PI * x) / (M_PI * x);
-}
-
-static void
-recalc_ess_dac2_filter(const int playback_freq)
-{
-    /* Cutoff frequency = playback / 2 */
-    int          n;
-    /* The host rate follows the playback rate, so there is nothing above the cutoff to remove. */
-    const double fC = 0.5;
-
-    (void) playback_freq;
-
-    for (n = 0; n < SB16_NCoef; n++) {
-        /* Blackman window */
-        const double w = 0.42 - (0.5 * cos((2.0 * n * M_PI) / (double) (SB16_NCoef - 1))) +
-                     (0.08 * cos((4.0 * n * M_PI) / (double) (SB16_NCoef - 1)));
-        /* Sinc filter */
-        const double h = sinc(2.0 * fC * ((double) n - ((double) (SB16_NCoef - 1) / 2.0)));
-
-        /* Create windowed-sinc filter */
-        low_fir_ess_dac2_coef[n] = w * h;
-    }
-
-    low_fir_ess_dac2_coef[(SB16_NCoef - 1) / 2] = 1.0;
-
-    double gain = 0.0;
-    for (n = 0; n < SB16_NCoef; n++)
-        gain += low_fir_ess_dac2_coef[n];
-
-    /* Normalise filter, to produce unity gain */
-    for (n = 0; n < SB16_NCoef; n++)
-        low_fir_ess_dac2_coef[n] /= gain;
-}
-
 /* SB 1, 1.5, MCV, and 2 do not have a mixer, so signal is hardwired. */
 /* The bass/treble filters are designed for the rate the source runs at. */
 static void
@@ -442,7 +403,10 @@ sb_get_buffer_sbpro(int32_t *buffer, const uint16_t len, void *priv)
         double out_r = 0.0;
 
         /* TODO: Implement the stereo switch on the mixer instead of on the dsp? */
-        if (mixer->output_filter) {
+        if (sb->crystal_dac) {
+            out_l += (crystal_dac_iir(sb->crystal_dac_z[0], (double) sb->dsp.buffer[c]) * mixer->voice_l) / 3.0;
+            out_r += (crystal_dac_iir(sb->crystal_dac_z[1], (double) sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3.0;
+        } else if (mixer->output_filter) {
             out_l += (sb_iir(0, 0, (double) sb->dsp.buffer[c]) * mixer->voice_l) / 3.9;
             out_r += (sb_iir(0, 1, (double) sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3.9;
         } else {
@@ -555,14 +519,9 @@ sb_get_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv)
         double out_l = 0.0;
         double out_r = 0.0;
 
-        if (mixer->output_filter) {
-            /* We divide by 3 to get the volume down to normal. */
-            out_l += (low_fir_sb16(0, (double) sb->dsp.buffer[c]) * mixer->voice_l) / 3.0;
-            out_r += (low_fir_sb16(1, (double) sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3.0;
-        } else {
-            out_l += (((double) sb->dsp.buffer[c]) * mixer->voice_l) / 3.0;
-            out_r += (((double) sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3.0;
-        }
+        /* We divide by 3 to get the volume down to normal. */
+        out_l += (((double) sb->dsp.buffer[c]) * mixer->voice_l) / 3.0;
+        out_r += (((double) sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3.0;
 
         out_l *= mixer->master_l;
         out_r *= mixer->master_r;
@@ -810,6 +769,10 @@ ess_put_buffer(int16_t *host, int16_t *line, int len, void *priv)
     sel_mic     = (mixer->input_selector == INPUT_MIC) != 0;
     sel_line    = ((mixer->input_selector & INPUT_LINE_L) != 0) || ((mixer->input_selector & INPUT_MIXER_L) != 0);
 
+    /* The microphone records 6 dB above the other sources at every
+       record level (ES1879 data sheet, register B4h). */
+    const double boost = sel_mic ? pow(10.0, 6.0 / 20.0) : 1.0;
+
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) line[c];
         const int32_t cap_r = (int32_t) line[c + 1];
@@ -828,8 +791,8 @@ ess_put_buffer(int16_t *host, int16_t *line, int len, void *priv)
             mix_r = (int32_t) lrint(sb_record_aa_step(&ess->dsp, 1, (double) mix_r));
         }
 
-        in_l = SB_RECORD_CLAMP(mix_l * ess_input_gain_vols_4bits[gain_l]);
-        in_r = SB_RECORD_CLAMP(mix_r * ess_input_gain_vols_4bits[gain_r]);
+        in_l = SB_RECORD_CLAMP(mix_l * ess_input_gain_vols_4bits[gain_l] * boost);
+        in_r = SB_RECORD_CLAMP(mix_r * ess_input_gain_vols_4bits[gain_r] * boost);
 
         /* start new device change with first frame in interpolartor queue */
         if (!ess->dsp.record_prev_valid_mic) {
@@ -1522,7 +1485,7 @@ sb_get_buffer_ess488(int32_t *buffer, uint16_t len, void *priv)
         double out_r = 0.0;
 
         if (ess->dsp.sb_speaker)
-            out_l = out_r += (low_fir_sb16(1, (double) ess->dsp.buffer[c]) * ess->dsp.es488_voice) / 3.0;
+            out_l = out_r += ((double) ess->dsp.buffer[c] * ess->dsp.es488_voice) / 3.0;
 
         buffer[c] += (int32_t) out_l;
         buffer[c + 1] += (int32_t) out_r;
@@ -1569,13 +1532,8 @@ sb_get_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
         double out_r = 0.0;
 
         /* TODO: Implement the stereo switch on the mixer instead of on the dsp? */
-        if (mixer->output_filter) {
-            out_l += (low_fir_sb16(0, (double) ess->dsp.buffer[c]) * mixer->voice_l) / 3.0;
-            out_r += (low_fir_sb16(1, (double) ess->dsp.buffer[c + 1]) * mixer->voice_r) / 3.0;
-        } else {
-            out_l += (ess->dsp.buffer[c] * mixer->voice_l) / 3.0;
-            out_r += (ess->dsp.buffer[c + 1] * mixer->voice_r) / 3.0;
-        }
+        out_l += (ess->dsp.buffer[c] * mixer->voice_l) / 3.0;
+        out_r += (ess->dsp.buffer[c + 1] * mixer->voice_r) / 3.0;
 
         /* TODO: recording from the mixer. */
         out_l *= mixer->master_l;
@@ -1602,13 +1560,8 @@ sb_get_buffer_ess_dac2(int32_t *buffer, uint16_t len, void *priv)
     for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
-        if (mixer->output_filter_dac2) {
-            out_l += (low_fir_ess_dac2(0, (double) ess->ess_dac2_buffer[c]) * mixer->dac2_l) / 3.0;
-            out_r += (low_fir_ess_dac2(1, (double) ess->ess_dac2_buffer[c + 1]) * mixer->dac2_r) / 3.0;
-        } else {
-            out_l += (ess->ess_dac2_buffer[c] * mixer->dac2_l) / 3.0;
-            out_r += (ess->ess_dac2_buffer[c + 1] * mixer->dac2_r) / 3.0;
-        }
+        out_l += (ess->ess_dac2_buffer[c] * mixer->dac2_l) / 3.0;
+        out_r += (ess->ess_dac2_buffer[c + 1] * mixer->dac2_r) / 3.0;
         out_l *= mixer->master_l;
         out_r *= mixer->master_r;
         buffer[c] += (int32_t) out_l;
@@ -2584,6 +2537,7 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
             /* Reset */
             mixer->regs[0x0a] = mixer->regs[0x0c] = 0x00;
             mixer->regs[0x0e]                     = 0x00;
+            mixer->input_selector                 = INPUT_MIC; /* 0Ch = 00h: record the microphone */
             mixer->regs[0x04] = mixer->regs[0x22] = 0x88;
             mixer->regs[0x26]                     = 0x88;
             mixer->regs[0x28] = mixer->regs[0x2e] = 0x00;
@@ -2835,8 +2789,6 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
                         sb_log("ESS DAC2 filter reg write, val = %02X\n", val);
                         const double dac2_freq = (7160000.0 / (256.0 - ((double) val))) * 41.0;
                         const int    temp      = (int) dac2_freq;
-                        if (ess->ess_dac2_freq != temp)
-                            recalc_ess_dac2_filter(temp);
                         ess->ess_dac2_freq = temp;
                     }
                     break;
@@ -3032,8 +2984,9 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
         mixer->line_r   = sb_att_2dbstep_4bits[mixer->regs[0x3e] & 0x0F] / 32767.0;
         mixer->speaker  = sb_att_3dbstep_3bits[mixer->regs[0x3c] & 0x07] / 32767.0;
         if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1788) {
-            mixer->master_l = mixer->regs[0x60] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x60] & 0x3F] / 32767.0);
-            mixer->master_r = mixer->regs[0x62] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x62] & 0x3F] / 32767.0);
+            /* ess_att_6bits is 16.16 fixed point, 65536 = 0 dB */
+            mixer->master_l = mixer->regs[0x60] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x60] & 0x3F] / 65536.0);
+            mixer->master_r = mixer->regs[0x62] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x62] & 0x3F] / 65536.0);
         }
         if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1888) {
             if (ess->dsp.sb_subtype != SB_SUBTYPE_ESS_ES1868) {
@@ -5265,9 +5218,10 @@ ess_calc_input_gains(void)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 }
 
@@ -5447,6 +5401,7 @@ sb_init(UNUSED(const device_t *info))
 
     if (sb->cms_enabled) {
         memset(&sb->cms, 0, sizeof(cms_t));
+        cms_chips_init(&sb->cms);
         io_sethandler(addr, 0x0004,
                       cms_read, NULL, NULL,
                       cms_write, NULL, NULL,
@@ -5872,6 +5827,389 @@ sb_16_init(UNUSED(const device_t *info))
     return sb;
 }
 
+/* Creative CT2720 (C-Bus). The SB16 register number is on A8-A11,
+   rather than on A0-A3 as it is on ISA. Resource register encodings and
+   DMA wiring follow the PC-98 board, not the ISA SB16 configuration.
+   References: j02.nobody.jp/jto98/n_desk_sound/ct2720s.htm,
+   NP21/W cbus/ct1741io.c and sound/ct1741c.c, and MAME sb16_ct2720.cpp.
+   The proprietary CD-ROM interface is not emulated. */
+typedef struct sb_ct2720_t {
+    sb_t        sb; /* Shared mixer/source callbacks take an sb_t pointer. */
+    mpu_t       mpu;
+    pc98_opn_t *opn;
+    void       *src_opn;
+    uint16_t    base;
+    uint16_t    opn_base;
+    uint16_t    irq_lines;
+    uint8_t     initial_irq;
+    uint8_t     initial_dma;
+    uint8_t     irq_select;
+    uint8_t     dma_select;
+    uint8_t     opn_irq;
+    uint8_t     sb_irq_state;
+    uint8_t     opn_irq_state;
+} sb_ct2720_t;
+
+static const uint8_t sb_ct2720_irq[4] = { 3, 10, 12, 5 };
+static const uint8_t sb_ct2720_ports[] = {
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2a,
+    0x2c, 0x2d, 0x2e, 0x2f, 0x80, 0x81, 0xc8, 0xc9, 0xca, 0xcb
+};
+
+static void
+sb_ct2720_update_irq(sb_ct2720_t *dev)
+{
+    uint16_t lines = 0;
+
+    if (dev->sb_irq_state) {
+        for (unsigned int i = 0; i < 4; i++) {
+            if (dev->irq_select & (1 << i))
+                lines |= 1 << sb_ct2720_irq[i];
+        }
+    }
+    if (dev->opn_irq_state)
+        lines |= 1 << dev->opn_irq;
+
+    /* SB, MPU and OPN may select the same physical interrupt line. */
+    if (dev->irq_lines & ~lines)
+        picintc(dev->irq_lines & ~lines);
+    if (lines & ~dev->irq_lines)
+        picint(lines & ~dev->irq_lines);
+    dev->irq_lines = lines;
+}
+
+static void
+sb_ct2720_sb_irq(void *priv, int set)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    dev->sb_irq_state = !!set;
+    sb_ct2720_update_irq(dev);
+}
+
+static void
+sb_ct2720_opn_irq(void *priv, int set)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    dev->opn_irq_state = !!set;
+    sb_ct2720_update_irq(dev);
+}
+
+static int
+sb_ct2720_dma_channel(uint8_t select)
+{
+    if (select & 2)
+        return 3;
+    if (select & 1)
+        return 0;
+    return 0xff;
+}
+
+static void
+sb_ct2720_set_dma(sb_ct2720_t *dev, uint8_t val)
+{
+    sb_dsp_t *dsp   = &dev->sb.dsp;
+    const int dma8  = sb_ct2720_dma_channel(val);
+    const int dma16 = (val & 0x60) ? sb_ct2720_dma_channel(val >> 5) : dma8;
+
+    dma_set_drq(dsp->sb_8_dmanum, 0);
+    dma_set_drq(dsp->sb_16_8_dmanum, 0);
+    dev->dma_select = val & 0x63;
+    sb_dsp_setdma8(dsp, dma8);
+    sb_dsp_setdma16(dsp, 0xff);
+    sb_dsp_setdma16_8(dsp, dma16);
+    /* There is no AT 16-bit DMA controller on a PC-98. The callbacks below
+       handle both byte-stream and word-addressed transfers on DMA 0/3. */
+    sb_dsp_setdma16_supported(dsp, 0);
+    sb_dsp_setdma16_enabled(dsp, 1);
+    sb_dsp_setdma16_translate(dsp, 1);
+    if (dsp->sb_8_enable && !dsp->sb_8_pause)
+        dma_set_drq(dma8, 1);
+    if (dsp->sb_16_enable && !dsp->sb_16_pause)
+        dma_set_drq(dma16, 1);
+}
+
+static int
+sb_ct2720_dma_readb(void *priv)
+{
+    sb_ct2720_t *dev     = (sb_ct2720_t *) priv;
+    const int    channel = dev->sb.dsp.sb_8_dmanum;
+
+    return (channel == 0xff) ? DMA_NODATA : dma_channel_read(channel);
+}
+
+static int
+sb_ct2720_dma_writeb(void *priv, uint8_t val)
+{
+    sb_ct2720_t *dev     = (sb_ct2720_t *) priv;
+    const int    channel = dev->sb.dsp.sb_8_dmanum;
+
+    return (channel == 0xff) || (dma_channel_write(channel, val) == DMA_NODATA);
+}
+
+static int
+sb_ct2720_dma_readw(void *priv)
+{
+    sb_ct2720_t *dev     = (sb_ct2720_t *) priv;
+    const int    channel = dev->sb.dsp.sb_16_8_dmanum;
+    int lo, hi;
+
+    if (channel == 0xff)
+        return DMA_NODATA;
+    if (dev->dma_select & 0x60)
+        return dma_channel_read_pc98_word(channel);
+
+    lo = dma_channel_read(channel);
+    if ((lo == DMA_NODATA) || (lo & DMA_OVER))
+        return lo;
+    hi = dma_channel_read(channel);
+    if (hi == DMA_NODATA)
+        return DMA_NODATA;
+    return (lo & 0xff) | ((hi & 0xff) << 8) | (hi & DMA_OVER);
+}
+
+static int
+sb_ct2720_dma_writew(void *priv, uint16_t val)
+{
+    sb_ct2720_t *dev     = (sb_ct2720_t *) priv;
+    const int    channel = dev->sb.dsp.sb_16_8_dmanum;
+    int ret;
+
+    if (channel == 0xff)
+        return 1;
+    if (dev->dma_select & 0x60)
+        return dma_channel_write_pc98_word(channel, val) == DMA_NODATA;
+
+    ret = dma_channel_write(channel, val & 0xff);
+    if ((ret == DMA_NODATA) || (ret & DMA_OVER))
+        return ret == DMA_NODATA;
+    return dma_channel_write(channel, val >> 8) == DMA_NODATA;
+}
+
+static uint8_t
+sb_ct2720_read(uint16_t addr, void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+    sb_t        *sb  = &dev->sb;
+    const uint8_t port = addr >> 8;
+
+    switch (port) {
+        case 0x20: case 0x21: case 0x22: case 0x23:
+        case 0x28: case 0x29:
+        case 0xc8: case 0xc9: case 0xca: case 0xcb:
+            return sb->opl.read(port & 3, sb->opl.priv);
+        case 0x24:
+            return sb_ct1745_mixer_read(4, sb);
+        case 0x25:
+            if (sb->mixer_sb16.index == 0x80)
+                return dev->irq_select | 0xf0;
+            if (sb->mixer_sb16.index == 0x81)
+                return dev->dma_select;
+            return sb_ct1745_mixer_read(5, sb);
+        case 0x80: case 0x81:
+            return ((sb->mixer_sb16.regs[0x84] & 6) == 2) ? 0xff : mpu401_read(port & 1, sb->mpu);
+        default:
+            return sb_read((port == 0x2d) ? 0x0c : (port & 0x0f), &sb->dsp);
+    }
+}
+
+static void
+sb_ct2720_write(uint16_t addr, uint8_t val, void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+    sb_t        *sb  = &dev->sb;
+    const uint8_t port = addr >> 8;
+
+    switch (port) {
+        case 0x20: case 0x21: case 0x22: case 0x23:
+        case 0x28: case 0x29:
+        case 0xc8: case 0xc9: case 0xca: case 0xcb:
+            sb->opl.write(port & 3, val, sb->opl.priv);
+            break;
+        case 0x24:
+            sb_ct1745_mixer_write(4, val, sb);
+            break;
+        case 0x25:
+            switch (sb->mixer_sb16.index) {
+                case 0x80:
+                    dev->irq_select = val & 0x0f;
+                    for (unsigned int i = 0; i < 4; i++) {
+                        if (dev->irq_select & (1 << i)) {
+                            sb_dsp_setirq(&sb->dsp, sb_ct2720_irq[i]);
+                            break;
+                        }
+                    }
+                    sb_ct2720_update_irq(dev);
+                    break;
+                case 0x81:
+                    sb_ct2720_set_dma(dev, val);
+                    break;
+                case 0x84:
+                    /* MPU stays at 80Dx/81Dx; never install the ISA aliases. */
+                    sb->mixer_sb16.regs[0x84] = val;
+                    gameport_set_decode(sb->gameport, !(val & 1), !(val & 1));
+                    break;
+                default:
+                    sb_ct1745_mixer_write(5, val, sb);
+                    if (sb->mixer_sb16.index == 0)
+                        sb_ct2720_set_dma(dev, dev->dma_select);
+                    break;
+            }
+            break;
+        case 0x80: case 0x81:
+            if ((sb->mixer_sb16.regs[0x84] & 6) != 2)
+                mpu401_write(port & 1, val, sb->mpu);
+            break;
+        default:
+            sb_write((port == 0x2d) ? 0x0c : (port & 0x0f), val, &sb->dsp);
+            break;
+    }
+}
+
+static uint8_t
+sb_ct2720_opn_read(uint16_t addr, void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    return pc98_opn_read(dev->opn, (addr - dev->opn_base) >> 1);
+}
+
+static void
+sb_ct2720_opn_write(uint16_t addr, uint8_t val, void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    pc98_opn_write(dev->opn, (addr - dev->opn_base) >> 1, val);
+}
+
+static void
+sb_ct2720_opn_buffer(int32_t *buffer, uint16_t len, void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    /* OPN is mixed at the analog output, independently of the CT1745 FM
+       controls. The board's analog gain has not been measured. */
+    pc98_opn_generate(dev->opn, buffer, len);
+}
+
+static void
+sb_ct2720_reset(void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    sb_doreset(&dev->sb.dsp);
+    mpu401_reset(dev->sb.mpu);
+    sb_ct1745_mixer_reset(&dev->sb);
+    dev->irq_select = dev->initial_irq;
+    for (unsigned int i = 0; i < 4; i++) {
+        if (dev->initial_irq & (1 << i))
+            sb_dsp_setirq(&dev->sb.dsp, sb_ct2720_irq[i]);
+    }
+    sb_ct2720_set_dma(dev, dev->initial_dma);
+    dev->sb.mixer_sb16.regs[0x84] = 0;
+    gameport_set_decode(dev->sb.gameport, 1, 1);
+    if (dev->opn)
+        pc98_opn_reset(dev->opn);
+    sb_ct2720_sb_irq(dev, 0);
+}
+
+static void *
+sb_ct2720_init(UNUSED(const device_t *info))
+{
+    sb_ct2720_t *dev = calloc(1, sizeof(sb_ct2720_t));
+    sb_t *sb;
+
+    if (!dev)
+        return NULL;
+    sb            = &dev->sb;
+    dev->base     = device_get_config_hex16("base");
+    dev->opn_base = device_get_config_hex16("opn_base");
+    dev->opn_irq  = device_get_config_int("opn_irq");
+    for (unsigned int i = 0; i < 4; i++) {
+        if (device_get_config_int("irq") == sb_ct2720_irq[i])
+            dev->initial_irq = 1 << i;
+    }
+    dev->initial_dma = (device_get_config_int("dma") == 0) ? 1 : 2;
+
+    sb->opl_enabled = 1;
+    fm_driver_get_cs(FM_YMF262, &sb->opl);
+    sb_dsp_init(&sb->dsp, device_get_config_int("dspver"), SB_SUBTYPE_DEFAULT, sb);
+    sb_dsp_set_real_opl(&sb->dsp, 1);
+    sb->dsp.asp_disabled = !device_get_config_int("asp");
+    sb_dsp_irq_attach(&sb->dsp, sb_ct2720_sb_irq, dev);
+    sb_dsp_dma_attach(&sb->dsp, sb_ct2720_dma_readb, sb_ct2720_dma_readw,
+                      sb_ct2720_dma_writeb, sb_ct2720_dma_writew, dev);
+    sb->mixer_enabled            = 1;
+    sb->mixer_sb16.output_filter = 1;
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
+    sound_in_start_input();
+    sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    if (device_get_config_int("control_pc_speaker"))
+        sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
+    if (device_get_config_int("control_midi"))
+        sound_set_midi_filter(sb16_awe32_filter_midi, sb);
+
+    sb->mpu = &dev->mpu;
+    mpu401_init(sb->mpu, 0, 0, M_UART | M_PC98, 0);
+    sb_dsp_set_mpu(&sb->dsp, sb->mpu);
+    if (device_get_config_int("receive_input"))
+        midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &sb->dsp);
+
+    if (device_get_config_int("gameport")) {
+        sb->gameport = gameport_add(&gameport_pnp_1io_device);
+        gameport_remap(sb->gameport, 0x0400 | (dev->base & 0xff));
+    }
+
+    if (device_get_config_int("opn")) {
+        dev->opn = pc98_opn_create(PC98_OPN_YM2203, 4000000, sb_ct2720_opn_irq, dev);
+        if (dev->opn) {
+            dev->src_opn = sound_source_add_stream(I_NORMAL, sb_ct2720_opn_buffer, dev);
+            pc98_opn_set_clock(dev->opn, sound_source_get_pos_ptr(dev->src_opn));
+            /* JP4/JP5 are represented by installing the complete OPN option.
+               The CT2720 port-A input has pull-ups, not 26K IRQ jumpers. */
+            for (unsigned int i = 0; i < 4; i += 2)
+                io_sethandler(dev->opn_base + i, 1, sb_ct2720_opn_read, NULL, NULL,
+                              sb_ct2720_opn_write, NULL, NULL, dev);
+        }
+    }
+    for (unsigned int i = 0; i < sizeof(sb_ct2720_ports); i++)
+        io_sethandler((sb_ct2720_ports[i] << 8) | (dev->base & 0xff), 1,
+                      sb_ct2720_read, NULL, NULL, sb_ct2720_write, NULL, NULL, dev);
+    sb_ct2720_reset(dev);
+    return dev;
+}
+
+static void
+sb_ct2720_close(void *priv)
+{
+    sb_ct2720_t *dev = (sb_ct2720_t *) priv;
+
+    for (unsigned int i = 0; i < sizeof(sb_ct2720_ports); i++)
+        io_removehandler((sb_ct2720_ports[i] << 8) | (dev->base & 0xff), 1,
+                         sb_ct2720_read, NULL, NULL, sb_ct2720_write, NULL, NULL, dev);
+    if (dev->opn) {
+        for (unsigned int i = 0; i < 4; i += 2)
+            io_removehandler(dev->opn_base + i, 1, sb_ct2720_opn_read, NULL, NULL,
+                             sb_ct2720_opn_write, NULL, NULL, dev);
+        sound_source_remove(dev->src_opn);
+        pc98_opn_destroy(dev->opn);
+    }
+    midi_in_handler(0, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &dev->sb.dsp);
+    timer_disable(&dev->mpu.mpu401_event_callback);
+    timer_disable(&dev->mpu.mpu401_eoi_callback);
+    timer_disable(&dev->sb.dsp.output_timer);
+    timer_disable(&dev->sb.dsp.input_timer);
+    timer_disable(&dev->sb.dsp.wb_timer);
+    timer_disable(&dev->sb.dsp.irq_timer);
+    timer_disable(&dev->sb.dsp.irq16_timer);
+    dev->sb_irq_state = dev->opn_irq_state = 0;
+    sb_ct2720_update_irq(dev);
+    sb_close(&dev->sb);
+}
+
 static void *
 sb_16_reply_mca_init(UNUSED(const device_t *info))
 {
@@ -6290,6 +6628,7 @@ sb_awe32_init(UNUSED(const device_t *info))
     sb_dsp_set_mpu(&sb->dsp, sb->mpu);
 
     emu8k_init(&sb->emu8k, emu_addr, onboard_ram);
+    emu8k_use_worker(&sb->emu8k);
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &sb->dsp);
@@ -6309,6 +6648,7 @@ sb_goldfinch_init(const device_t *info)
     int          onboard_ram = device_get_config_int("onboard_ram");
 
     emu8k_init(&goldfinch->emu8k, 0, onboard_ram);
+    emu8k_use_worker(&goldfinch->emu8k);
 
     goldfinch->src_wt       = sound_source_add_stream(I_WT, sb_get_wavetable_buffer_goldfinch, goldfinch);
     goldfinch->emu8k.clock  = sound_source_get_pos_ptr(goldfinch->src_wt);
@@ -6385,6 +6725,7 @@ sb_awe32_pnp_init(const device_t *info)
     sb_dsp_set_mpu(&sb->dsp, sb->mpu);
 
     emu8k_init(&sb->emu8k, 0, onboard_ram);
+    emu8k_use_worker(&sb->emu8k);
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &sb->dsp);
@@ -6581,9 +6922,10 @@ ess_x488_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 
     return ess;
@@ -6714,9 +7056,10 @@ ess_x688_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 
     return ess;
@@ -6849,9 +7192,10 @@ ess_x688_pnp_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 
     return ess;
@@ -6927,9 +7271,10 @@ ess_x688_mca_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 
     return ess;
@@ -7044,10 +7389,7 @@ ess_1x88_onboard_init(const device_t *info)
             ess->ess_dac2_irq = 11;
             ess->ess_dac2_dma = 5;
         }
-        ess->dsp.es188x_irq_mode = 0;
-        /* Initialize ESS filter to 8 kHz. This will be recalculated when a set frequency command is
-           sent. */
-        recalc_ess_dac2_filter(8000 * 2);
+        ess->dsp.es188x_irq_mode          = 0;
         ess->mixer_ess.output_filter_dac2 = 1;
     }
 
@@ -7069,7 +7411,8 @@ ess_1x88_onboard_init(const device_t *info)
         if (c & 0x20)
             attenuation += 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude: 0.75 dB per code (ES1879 data sheet, master volume) */
+        attenuation = pow(10, attenuation / 20);
 
         ess_att_6bits[c] = (attenuation * 65536);
     }
@@ -7085,9 +7428,10 @@ ess_1x88_onboard_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 
     return ess;
@@ -7184,10 +7528,7 @@ ess_186x_init(const device_t *info)
     timer_add(&ess->ess_dac2_timer, ess_dac2_poll, ess, 0);
     ess->ess_dac2_irq = 0; /* Use shared IRQ */
     ess->ess_dac2_dma = ISAPNP_DMA_DISABLED;
-    ess->dsp.es188x_irq_mode = 1;
-    /* Initialize ESS filter to 8 kHz. This will be recalculated when a set frequency command is
-       sent. */
-    recalc_ess_dac2_filter(8000 * 2);
+    ess->dsp.es188x_irq_mode          = 1;
     ess->mixer_ess.output_filter_dac2 = 1;
 
     /* Init read-only control registers */
@@ -7219,7 +7560,8 @@ ess_186x_init(const device_t *info)
         if (c & 0x20)
             attenuation += 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude: 0.75 dB per code (ES1879 data sheet, master volume) */
+        attenuation = pow(10, attenuation / 20);
 
         ess_att_6bits[c] = (attenuation * 65536);
     }
@@ -7235,9 +7577,10 @@ ess_186x_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, every level below 0 dB would be 0 */
+        attenuation = pow(10, attenuation / 20);
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation;
     }
 
     return ess;
@@ -7702,6 +8045,7 @@ sb_close(void *priv)
 
     sound_source_remove(sb->src_snd);
     sound_source_remove(sb->src_cms);
+    cms_chips_close(&sb->cms);
     sound_source_remove(sb->src_music);
     sound_source_remove(sb->src_wt);
     sound_source_remove(sb->src_dac2);
@@ -8397,6 +8741,124 @@ static const device_config_t sb_pro_mcv_config[] = {
         .spinner        = { 0 },
         .selection      = { { 0 } },
         .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+static const device_config_t sb_ct2720_config[] = {
+    {
+        .name           = "base",
+        .description    = "SB Address (SW1-3)",
+        .type           = CONFIG_HEX16,
+        .default_int    = 0x20d2,
+        .selection      = {
+            { .description = "0x20D2", .value = 0x20d2 },
+            { .description = "0x20D4", .value = 0x20d4 },
+            { .description = "0x20D6", .value = 0x20d6 },
+            { .description = "0x20D8", .value = 0x20d8 },
+            { .description = "0x20DA", .value = 0x20da },
+            { .description = "0x20DC", .value = 0x20dc },
+            { .description = "0x20DE", .value = 0x20de },
+            { .description = "" }
+        }
+    },
+    {
+        .name           = "irq",
+        .description    = "SB IRQ (SW4-5)",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 5,
+        .selection      = {
+            { .description = "INT0 (IRQ 3)",   .value = 3 },
+            { .description = "INT1 (IRQ 5)",   .value = 5 },
+            { .description = "INT41 (IRQ 10)", .value = 10 },
+            { .description = "INT5 (IRQ 12)",  .value = 12 },
+            { .description = "" }
+        }
+    },
+    {
+        .name           = "dma",
+        .description    = "Initial DMA",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 3,
+        .selection      = {
+            { .description = "DMA 0", .value = 0 },
+            { .description = "DMA 3", .value = 3 },
+            { .description = "" }
+        }
+    },
+    {
+        .name           = "opn",
+        .description    = "Enable OPN (SW6, JP4/JP5)",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
+    {
+        .name           = "opn_base",
+        .description    = "OPN Address (SW7)",
+        .type           = CONFIG_HEX16,
+        .default_int    = 0x0188,
+        .selection      = {
+            { .description = "0x0088", .value = 0x0088 },
+            { .description = "0x0188", .value = 0x0188 },
+            { .description = "" }
+        }
+    },
+    {
+        .name           = "opn_irq",
+        .description    = "OPN IRQ (SW8-9)",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 12,
+        .selection      = {
+            { .description = "INT0 (IRQ 3)",   .value = 3 },
+            { .description = "INT1 (IRQ 5)",   .value = 5 },
+            { .description = "INT41 (IRQ 10)", .value = 10 },
+            { .description = "INT5 (IRQ 12)",  .value = 12 },
+            { .description = "" }
+        }
+    },
+    {
+        .name           = "asp",
+        .description    = "Enable ASP (JP2/JP3)",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
+    {
+        .name           = "gameport",
+        .description    = "Enable Game port",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
+    {
+        .name           = "control_pc_speaker",
+        .description    = "Control PC speaker",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
+    {
+        .name           = "control_midi",
+        .description    = "Control MIDI volume",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
+    {
+        .name           = "receive_input",
+        .description    = "Receive MIDI input",
+        .type           = CONFIG_BINARY,
+        .default_int    = 1
+    },
+    {
+        .name           = "dspver",
+        .description    = "DSP Version",
+        .type           = CONFIG_SELECTION,
+        .default_int    = SBAWE32_DSP_412,
+        .selection      = {
+            { .description = "4.04", .value = SB16_DSP_404 },
+            { .description = "4.05", .value = SB16_DSP_405 },
+            { .description = "4.11", .value = SB16_DSP_411 },
+            { .description = "4.12", .value = SBAWE32_DSP_412 },
+            { .description = "4.13", .value = SBAWE32_DSP_413 },
+            { .description = "" }
+        }
     },
     { .name = "", .description = "", .type = CONFIG_END }
 };
@@ -9945,6 +10407,20 @@ const device_t sb_pro_compat_device = {
     .speed_changed = sb_speed_changed,
     .force_redraw  = NULL,
     .config        = NULL
+};
+
+const device_t sb_16_ct2720_device = {
+    .name          = "Sound Blaster 16 for PC-9800 (CT2720)",
+    .internal_name = "sb16_ct2720",
+    .flags         = DEVICE_CBUS | DEVICE_AUDIO_IN,
+    .local         = FM_YMF262,
+    .init          = sb_ct2720_init,
+    .close         = sb_ct2720_close,
+    .reset         = sb_ct2720_reset,
+    .available     = NULL,
+    .speed_changed = sb_speed_changed,
+    .force_redraw  = NULL,
+    .config        = sb_ct2720_config
 };
 
 const device_t sb_16_device = {

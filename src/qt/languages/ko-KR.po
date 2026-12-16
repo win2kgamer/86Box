@@ -94,34 +94,10 @@ msgid "&Window scale factor"
 msgstr "창 표시 배율(&W)"
 
 msgid "&0.5x"
-msgstr "0.5배(&0)"
-
-msgid "&1x"
-msgstr "1배(&1)"
+msgstr "&0.5배"
 
 msgid "1.&5x"
-msgstr "1.5배(&5)"
-
-msgid "&2x"
-msgstr "2배(&2)"
-
-msgid "&3x"
-msgstr "3배(&3)"
-
-msgid "&4x"
-msgstr "4배(&4)"
-
-msgid "&5x"
-msgstr "5배(&5)"
-
-msgid "&6x"
-msgstr "6배(&6)"
-
-msgid "&7x"
-msgstr "7배(&7)"
-
-msgid "&8x"
-msgstr "8배(&8)"
+msgstr "1.&5배"
 
 msgid "Fi&lter method"
 msgstr "필터 방식(&L)"
@@ -145,7 +121,7 @@ msgid "&Full screen stretch"
 msgstr "전체 화면에 맞게 늘이기(&F)"
 
 msgid "&4:3"
-msgstr "4:3(&4)"
+msgstr "&4:3"
 
 msgid "&Square pixels (Keep ratio)"
 msgstr "정사각형 픽셀 (비율 유지)(&S)"
@@ -207,7 +183,7 @@ msgstr "흑백 표시를 위한 밝기 조정"
 msgid "Disable pixel and line doubling"
 msgstr ""
 
-msgid "Video capture card"
+msgid "Video capture card:"
 msgstr ""
 
 msgid "Video input"
@@ -223,6 +199,21 @@ msgid "RF channel:"
 msgstr ""
 
 msgid "The channel TV tuners receive the video input on, as an RF modulator of the standard's region would output it, when no TV stations are set up."
+msgstr ""
+
+msgid "Aspect ratio:"
+msgstr ""
+
+msgid "How pictures from images, video files and streams are fitted into the 4:3 video frame."
+msgstr ""
+
+msgid "Letterbox"
+msgstr ""
+
+msgid "Stretch to 4:3"
+msgstr ""
+
+msgid "Stretch to 16:9 with letterbox"
 msgstr ""
 
 msgid "Image file:"
@@ -273,6 +264,9 @@ msgstr ""
 msgid "Channel %1"
 msgstr ""
 
+msgid "Cable %1"
+msgstr ""
+
 msgid "TV Stations"
 msgstr ""
 
@@ -301,6 +295,9 @@ msgid "Select video file"
 msgstr ""
 
 msgid "Two stations are on %1. Give each station its own channel."
+msgstr ""
+
+msgid "%1 and %2 are on the same frequency. Give each station its own frequency."
 msgstr ""
 
 msgid "The station on %1 has nothing to broadcast. Choose its file, stream or image."
@@ -452,6 +449,12 @@ msgstr "이전 이미지 다시 불러오기"
 
 msgid "Mount &folder…"
 msgstr "폴더 마운트(&F)…"
+
+msgid "Mount folder (&High Sierra)…"
+msgstr ""
+
+msgid "Mount folder (&UDF only)…"
+msgstr ""
 
 msgid "Preferences"
 msgstr "환경설정"
@@ -639,6 +642,12 @@ msgstr "첫번째 비디오 카드:"
 msgid "Video #2:"
 msgstr "두번째 비디오 카드:"
 
+msgid "Video #3:"
+msgstr ""
+
+msgid "Video #4:"
+msgstr ""
+
 msgid "Monitor"
 msgstr "모니터"
 
@@ -665,6 +674,15 @@ msgstr "부두:"
 
 msgid "Keyboard:"
 msgstr "키보드:"
+
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
 
 msgid "Keyboard"
 msgstr "키보드"
@@ -738,11 +756,20 @@ msgstr "FLOAT32 사운드 사용"
 msgid "FM synth driver:"
 msgstr "FM 신디사이저 드라이버:"
 
+msgid "C/MS synth driver:"
+msgstr ""
+
 msgid "Nuked (more accurate)"
 msgstr "Nuked(정확도 높음)"
 
 msgid "YMFM (faster)"
 msgstr "YMFM(속도 우선)"
+
+msgid "SAASound (more accurate)"
+msgstr ""
+
+msgid "Legacy"
+msgstr ""
 
 msgid "FM Radio Stations"
 msgstr ""
@@ -777,7 +804,7 @@ msgstr ""
 msgid "Audio or video file"
 msgstr ""
 
-msgid "Stream URL (http://, https://, rtp://...)"
+msgid "Stream URL (http://, https://, rtp://…)"
 msgstr ""
 
 msgid "Audio of the video input set in the display settings"
@@ -825,37 +852,37 @@ msgstr "MKE/Panasonic 인터페이스 (Creative)"
 msgid "IDE controller"
 msgstr "IDE 컨트롤러"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "IDE 컨트롤러(2채널)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "PC/AT IDE 컨트롤러"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
-msgstr "PC/AT IDE Controller (2채널)"
+msgid "PC/AT IDE controller (dual-channel)"
+msgstr "PC/AT IDE 컨트롤러(2채널)"
 
-msgid "PC/AT XTIDE (Primary Only)"
-msgstr "PC/AT XTIDE(Primary 전용)"
+msgid "PC/AT XTIDE (primary only)"
+msgstr "PC/AT XTIDE(primary 전용)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
-msgstr "PC/AT XTIDE 1.1.5 (Primary 전용)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
+msgstr "PC/AT XTIDE 1.1.5 (primary 전용)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646(3차 및 4차 채널)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648(3차 및 4차 채널)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0649 (3차 및 4차 채널)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
+msgstr "CMD PCI-0649(3차 및 4차 채널)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "McIDE 컨트롤러"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "3차 IDE 컨트롤러"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "4차 IDE 컨트롤러"
 
 msgid "Hard disk controllers"
@@ -894,11 +921,16 @@ msgstr "펌웨어 버전"
 msgid "DSP Version"
 msgstr "DSP 버전"
 
-msgid "&New…"
+#, fuzzy
+msgid "&Add new…"
 msgstr "새로 만들기(&N)…"
 
-msgid "&Existing…"
+#, fuzzy
+msgid "Add &existing…"
 msgstr "불러오기(&E)…"
+
+msgid "&Add…"
+msgstr ""
 
 msgid "&Remove"
 msgstr "목록에서 제거(&R)"
@@ -917,6 +949,18 @@ msgstr ""
 
 msgid "Onboard"
 msgstr ""
+
+msgid "Onboard %1"
+msgstr ""
+
+msgid "Onboard controller"
+msgstr ""
+
+msgid "No controller"
+msgstr ""
+
+msgid "Size"
+msgstr "용량"
 
 msgid "%1: no free channels"
 msgstr ""
@@ -1312,8 +1356,14 @@ msgstr "기타 저장장치"
 msgid "Click to capture mouse"
 msgstr "마우스를 캡처하려면 클릭"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "마우스를 해제하려면 %1을 누르세요"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "마우스를 해제하려면 %1 또는 가운데 버튼을 누르세요"
@@ -1670,10 +1720,34 @@ msgstr "이 메시지를 다시 표시하지 않음"
 msgid "CD-ROM images"
 msgstr "CD-ROM 이미지"
 
+msgid "DVD-RAM images"
+msgstr ""
+
+msgid "DVD-RAM image"
+msgstr ""
+
+msgid "ISO DVD-RAM images"
+msgstr ""
+
+msgid "Raw DVD-RAM images"
+msgstr ""
+
+msgid "PD cartridge image"
+msgstr ""
+
+msgid "PD cartridge images"
+msgstr ""
+
 msgid "&New CD-R image…"
 msgstr ""
 
 msgid "New CD-R&W image…"
+msgstr ""
+
+msgid "New &DVD-RAM image…"
+msgstr ""
+
+msgid "New &PD cartridge image…"
 msgstr ""
 
 msgid "CD-RW image"
@@ -1688,6 +1762,9 @@ msgstr ""
 msgid "Unable to create image"
 msgstr ""
 
+msgid "The DVD-RAM image could not be created:\n%1"
+msgstr ""
+
 msgid "%1 Device Configuration"
 msgstr "%1 장치 설정"
 
@@ -1695,6 +1772,24 @@ msgid "Advanced"
 msgstr ""
 
 msgid "Compatibility"
+msgstr ""
+
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard FM sound (SW7)"
 msgstr ""
 
 msgid "Floppy port switching (SW3-1)"
@@ -1722,9 +1817,6 @@ msgid "Raise IRQ 2 on every vertical retrace"
 msgstr ""
 
 msgid "Skip BIOS timer checks (CPU upgrades)"
-msgstr ""
-
-msgid "Override CPU type in BDA (0480h)"
 msgstr ""
 
 msgid "NEC PC-9801-27 SASI interface"
@@ -1819,6 +1911,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "모니터 절전 모드"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL 쉐이더"
@@ -2313,6 +2408,9 @@ msgstr "HDI 이미지"
 msgid "HDX image"
 msgstr "HDX 이미지"
 
+msgid "Dynamic VHD images"
+msgstr ""
+
 msgid "Fixed-size VHD"
 msgstr "고정 사이즈 VHD"
 
@@ -2321,6 +2419,9 @@ msgstr "동적 사이즈 VHD"
 
 msgid "Differencing VHD"
 msgstr "디퍼런싱 VHD"
+
+msgid "QCOW2 images"
+msgstr ""
 
 msgid "(N/A)"
 msgstr "(해당 없음)"
@@ -2526,41 +2627,17 @@ msgstr "1(X 축)"
 msgid "%1 (Y axis)"
 msgstr "1(Y 축)"
 
-msgid "PCI devices"
-msgstr "PCI 장치"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "PCI 장치(&P)…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "PCI 장치가 없습니다."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "PCI 장치 목록:"
-
-msgid "MCA devices"
-msgstr "MCA 장치"
-
-msgid "&MCA devices…"
-msgstr "MCA 장치(&M)…"
-
-msgid "No MCA devices."
-msgstr "MCA 장치가 없습니다."
-
-msgid "List of MCA devices:"
-msgstr "MCA 장치 목록:"
-
-msgid "EISA devices"
-msgstr "EISA 장치"
-
-msgid "&EISA devices…"
-msgstr "EISA 장치(&E)…"
-
-msgid "No EISA devices."
-msgstr "EISA 장치가 없습니다."
-
-msgid "List of EISA devices:"
-msgstr "EISA 장치 목록:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "기본 모니터가 아닌 모니터 표시(&P)"
@@ -2944,6 +3021,9 @@ msgstr "미디 클럭 출력"
 msgid "Output Gain"
 msgstr "출력 게인"
 
+msgid "ROM folder"
+msgstr ""
+
 msgid "Chorus"
 msgstr "코러스"
 
@@ -3087,6 +3167,27 @@ msgstr "서라운드 모듈"
 
 msgid "SB Address"
 msgstr "SB 주소"
+
+msgid "SB Address (SW1-3)"
+msgstr ""
+
+msgid "SB IRQ (SW4-5)"
+msgstr ""
+
+msgid "Initial DMA"
+msgstr ""
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr ""
+
+msgid "OPN Address (SW7)"
+msgstr ""
+
+msgid "OPN IRQ (SW8-9)"
+msgstr ""
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr ""
 
 msgid "Adlib Address"
 msgstr "Adlib 주소"
@@ -4141,6 +4242,15 @@ msgstr "오디오 출력 장치:"
 msgid "System Default"
 msgstr "시스템 기본값"
 
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "이미지 또는 폴더 “%s”를 열 수 없습니다."
 
@@ -5034,12 +5144,6 @@ msgstr ""
 msgid "None (blank)"
 msgstr ""
 
-msgid "FAT16"
-msgstr ""
-
-msgid "FAT32"
-msgstr ""
-
 msgid "Format:"
 msgstr ""
 
@@ -5143,9 +5247,6 @@ msgid "Leave blank to find FFmpeg on the system PATH."
 msgstr ""
 
 msgid "Executables"
-msgstr ""
-
-msgid "Audio backend:"
 msgstr ""
 
 msgid "Host bridge"
@@ -5850,7 +5951,7 @@ msgstr ""
 msgid "16-bit recording daughter card"
 msgstr ""
 
-msgid "IBM 5272 colour"
+msgid "IBM 5272 color"
 msgstr ""
 
 msgid "IBM 5151 monochrome"
@@ -6052,4 +6153,256 @@ msgid "A00 (Japanese)"
 msgstr ""
 
 msgid "A02 (European)"
+msgstr ""
+
+msgid "FM radio"
+msgstr ""
+
+msgid "Odd raster brightness (200-line mode)"
+msgstr ""
+
+msgid "Linear interpolation (200-line graphics)"
+msgstr ""
+
+msgid "0% (black)"
+msgstr ""
+
+msgid "Hardware Monitor"
+msgstr ""
+
+msgid "Generic"
+msgstr ""
+
+msgid "RS-MIDI Sound Module"
+msgstr ""
+
+msgid "Computer interface"
+msgstr ""
+
+msgid "Any bit rate"
+msgstr ""
+
+msgid "PC-1 (31250 bps, NEC PC-9800)"
+msgstr ""
+
+msgid "PC-2 (38400 bps, IBM PC/AT)"
+msgstr ""
+
+msgid "PC-9861K serial board"
+msgstr ""
+
+msgid "Channel 2 (COM2) interrupt"
+msgstr ""
+
+msgid "Channel 2 (COM2) bit rate (bps)"
+msgstr ""
+
+msgid "Channel 3 (COM3) interrupt"
+msgstr ""
+
+msgid "Channel 3 (COM3) bit rate (bps)"
+msgstr ""
+
+msgid "PC-98 Window Accelerator Board"
+msgstr ""
+
+msgid "[C-BUS] NEC Window Accelerator Board B (PC-9801-85, S3 86c928)"
+msgstr ""
+
+msgid "[C-BUS] NEC Window Accelerator Board B3 (PC-9801-96, Cirrus Logic GD5428)"
+msgstr ""
+
+msgid "[MATE Local] NEC Window Accelerator Board A2 (PC-9821A-E11, Matrox MGA-II)"
+msgstr ""
+
+msgid "B3 VRAM window address (SW1-1, SW1-2)"
+msgstr ""
+
+msgid "OPN timer flag compatibility"
+msgstr ""
+
+msgid "TFTP folder:"
+msgstr ""
+
+msgid "Boot file:"
+msgstr ""
+
+msgid "Select TFTP folder"
+msgstr ""
+
+msgid "Select boot file"
+msgstr ""
+
+msgid "Display output"
+msgstr ""
+
+msgid "VGA passthrough"
+msgstr ""
+
+msgid "Separate monitor"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""
+
+msgid "%1x"
+msgstr ""
+
+msgid "&Properties"
+msgstr ""
+
+msgid "Data file: %1"
+msgstr ""
+
+msgid "Parent: %1"
+msgstr ""
+
+msgid "Host disk"
+msgstr ""
+
+msgid "%1 RPM"
+msgstr ""
+
+msgid "File path: %1"
+msgstr ""
+
+msgid "Model: %1"
+msgstr ""
+
+msgid "Speed: %1"
+msgstr ""
+
+msgid "Image format: %1"
+msgstr ""
+
+msgid "Media"
+msgstr ""
+
+msgid "unlimited read"
+msgstr ""
+
+msgid "read"
+msgstr ""
+
+msgid "%1x read"
+msgstr ""
+
+msgid "%1x write"
+msgstr ""
+
+msgid "write"
+msgstr ""
+
+msgid "read/write"
+msgstr ""
+
+msgid "unlimited read/write"
+msgstr ""
+
+msgid "%1x read/write"
+msgstr ""
+
+msgid "CD-ROM drive properties"
+msgstr ""
+
+msgid "Floppy drive properties"
+msgstr ""
+
+msgid "Hard disk properties"
+msgstr ""
+
+msgid "MD DATA drive properties"
+msgstr ""
+
+msgid "Magneto-optical drive properties"
+msgstr ""
+
+msgid "Removable disk drive properties"
+msgstr ""
+
+msgid "Tape drive properties"
+msgstr ""
+
+msgid "FDC %1"
+msgstr ""
+
+msgid "Add a new CD-ROM drive"
+msgstr ""
+
+msgid "Add a new MD DATA drive"
+msgstr ""
+
+msgid "Add a new floppy drive"
+msgstr ""
+
+msgid "Add a new magneto-optical drive"
+msgstr ""
+
+msgid "Add a new removable disk drive"
+msgstr ""
+
+msgid "Add a new tape drive"
+msgstr ""
+
+msgid "No drives"
+msgstr ""
+
+msgid "No free channels"
+msgstr ""
+
+msgid "Parallel port"
+msgstr ""
+
+msgid "Mitsumi interface (hosted)"
+msgstr ""
+
+msgid "Mitsumi interface (Tandy VIS)"
+msgstr ""
+
+msgid "SONY CDU31A interface"
+msgstr ""
+
+msgid "SONY/Creative interface"
+msgstr ""
+
+msgid "TEAC CD-55A interface (8-bit)"
+msgstr ""
+
+msgid "TEAC CD-55A interface (16-bit)"
+msgstr ""
+
+msgid "Packet RAM"
+msgstr ""
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr ""
+
+msgid "ECC"
+msgstr ""
+
+msgid "Correctable error rate:"
+msgstr ""
+
+msgid " per hour"
+msgstr ""
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr ""
+
+msgid "Software &keyboard"
+msgstr ""
+
+msgid "Software Keyboard"
+msgstr ""
+
+msgid "Layout:"
+msgstr ""
+
+msgid "Auto (match machine)"
+msgstr ""
+
+msgid "Release All"
 msgstr ""

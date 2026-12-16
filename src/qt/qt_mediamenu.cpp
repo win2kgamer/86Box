@@ -28,6 +28,9 @@
 #include <QStyle>
 #include <QDirIterator>
 #include <QTextStream>
+#include <QFileInfo>
+
+#include "qt_qcow2dialogs.hpp"
 
 extern "C" {
 #ifdef Q_OS_WINDOWS
@@ -64,6 +67,8 @@ extern "C" {
 #include <86box/sound.h>
 #include <86box/ui.h>
 #include <86box/runctl.h>
+#include <86box/hdd.h>
+#include <86box/qcow2.h>
 #include <86box/thread.h>
 #include <86box/network.h>
 #include <86box/mem.h>
@@ -391,6 +396,10 @@ MediaMenu::refresh(QMenu *parentMenu)
             img_icon          = QIcon(":/settings/qt/icons/hd_dvdrom_image.ico");
             folder_icon       = QIcon(":/settings/qt/icons/hd_dvdrom_folder.ico");
             host_icon         = QIcon(":/settings/qt/icons/hd_dvdrom_host.ico");
+        } else if (cdrom_is_dvdram(t)) {
+            img_icon          = QIcon(":/settings/qt/icons/dvdram_image.ico");
+            folder_icon       = QIcon(":/settings/qt/icons/dvdram_folder.ico");
+            host_icon         = QIcon(":/settings/qt/icons/dvdram_host.ico");
         } else if (cdrom_is_dvd(t)) {
             img_icon          = QIcon(":/settings/qt/icons/dvdrom_image.ico");
             folder_icon       = QIcon(":/settings/qt/icons/dvdrom_folder.ico");
@@ -408,19 +417,26 @@ MediaMenu::refresh(QMenu *parentMenu)
             folder_icon       = QIcon(":/settings/qt/icons/cdrom_folder.ico");
             host_icon         = QIcon(":/settings/qt/icons/cdrom_host.ico");
         }
-        QIcon cdr_img_icon    = QIcon(":/settings/qt/icons/cdrw_image.ico");
+        QIcon cdr_img_icon    = QIcon(":/settings/qt/icons/cdr_image.ico");
         QIcon cdrw_img_icon   = QIcon(":/settings/qt/icons/cdrw_image.ico");
+        QIcon dvdram_img_icon = QIcon(":/settings/qt/icons/dvdram_image.ico");
         cdromMutePos[i] = menu->children().count();
         menu->addAction(QIcon(":/settings/qt/icons/cdrom_mute.ico"), tr("&Mute"), [this, i]() { cdromMute(i); })->setCheckable(true);
-        if (cdrom_is_writable(t))
+        if (cdrom_is_writable(t) || cdrom_is_dvdram(t) || cdrom_is_pd(t))
             menu->addSeparator();
         if (cdrom_is_cdr(t))
             menu->addAction(getIconWithIndicator(cdr_img_icon, pixmap_size, QIcon::Normal, New), tr("&New CD-R image…"), [this, i]() { cdromInsertBlank(i, CD_BLANK_CDR); })->setCheckable(false);
         if (cdrom_is_cdrw(t))
             menu->addAction(getIconWithIndicator(cdrw_img_icon, pixmap_size, QIcon::Normal, New), tr("New CD-R&W image…"), [this, i]() { cdromInsertBlank(i, CD_BLANK_CDRW); })->setCheckable(false);
+        if (cdrom_is_dvd(t) && cdrom_is_dvdram(t))
+            menu->addAction(getIconWithIndicator(dvdram_img_icon, pixmap_size, QIcon::Normal, New), tr("New &DVD-RAM image…"), [this, i]() { cdromNewDvdRam(i); })->setCheckable(false);
+        if (cdrom_is_pd(t))
+            menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("New &PD cartridge image…"), [this, i]() { cdromNewPd(i); })->setCheckable(false);
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cdromMount(i, 0, nullptr); })->setCheckable(false);
         menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() { cdromMount(i, 1, nullptr); })->setCheckable(false);
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount folder (&High Sierra)…"), [this, i]() { cdromMount(i, 3, nullptr); })->setCheckable(false);
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount folder (&UDF only)…"), [this, i]() { cdromMount(i, 4, nullptr); })->setCheckable(false);
         menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             cdromImageHistoryPos[i][slot] = menu->children().count();
@@ -600,6 +616,27 @@ MediaMenu::refresh(QMenu *parentMenu)
         netMenus[i] = menu;
         nicUpdateMenu(i);
     });
+
+    /* One submenu per QCOW2 hard disk: its bitmaps, and merging it into
+       its parent image. */
+    for (int i = 0; i < HDD_NUM; i++) {
+        if (!hdd[i].bus_type || !hdd[i].fn[0] || !image_is_qcow2(hdd[i].fn, 0))
+            continue;
+        auto *menu = parentMenu->addMenu(tr("&Hard disk %1: %2").arg(i + 1).arg(QFileInfo(QString::fromUtf8(hdd[i].fn)).fileName()));
+        menu->setToolTip(QString::fromUtf8(hdd[i].fn));
+        auto *bitmaps = menu->addAction(tr("&Bitmaps…"), [this, i]() {
+            Qcow2BitmapDialog dialog(i, parentWidget);
+            dialog.exec();
+        });
+        menu->addSeparator();
+        auto *merge = menu->addAction(tr("&Merge into parent image…"), [this, i]() { qcow2MergeIntoParent(i, parentWidget); });
+        connect(menu, &QMenu::aboutToShow, this, [bitmaps, merge, i]() {
+            qcow2_t   *q        = hdd_image_get_qcow2(static_cast<uint8_t>(i));
+            const bool writable = q && !hdd_image_is_read_only(static_cast<uint8_t>(i));
+            bitmaps->setEnabled(q != nullptr);
+            merge->setEnabled(writable && qcow2_get_backing_path(q));
+        });
+    }
 
     /* One submenu per USB device the machine has. The plug or unplug is
        made on the emulation thread, so the check mark is read again each
@@ -809,15 +846,15 @@ MediaMenu::floppySelectImage(int i, bool wp)
         QString(),
         getMediaOpenDirectory(),
         tr("All images") %
-        util::DlgFilter(QStringList({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","td0","*fd?","mfm","xdf" }) + archive_extensions) %
+        util::DlgFilter(QStringList({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","pfi","pri","psi","raw","scp","td0","*fd?","mfm","xdf" }) + archive_extensions) %
         tr("Advanced sector images") %
-        util::DlgFilter({ "imd","json","td0" }) %
+        util::DlgFilter({ "imd","json","psi","td0" }) %
         tr("Basic sector images") %
         util::DlgFilter({ "0??","1??","??0","bin","cq?","d??","flp","hdm","im?","xdf","*fd?" }) %
         tr("Flux images") %
-        util::DlgFilter({ "fdi" }) %
+        util::DlgFilter({ "fdi","pfi","raw","scp" }) %
         tr("Surface images") %
-        util::DlgFilter({ "86f","mfm" }) %
+        util::DlgFilter({ "86f","mfm","pri" }) %
         tr("Archives") %
         util::DlgFilter(archive_extensions) %
         tr("All files") %
@@ -913,19 +950,31 @@ MediaMenu::cdromMount(int i, int dir, const QString &arg)
     QString   filename;
     QFileInfo fi(cdrom[i].image_path);
 
-    if (dir > 1)
+    if (dir == 2)
         filename = QString::asprintf(R"(ioctl://%s)", arg.toUtf8().data());
-    else if (dir == 1) {
+    else if ((dir == 1) || (dir == 3) || (dir == 4)) {
         QFileDialog::Options options = QFileDialog::ShowDirsOnly;
 #ifdef Q_OS_LINUX
         options |= QFileDialog::DontUseNativeDialog;
 #endif
         filename = QFileDialog::getExistingDirectory(parentWidget, QString(), getMediaOpenDirectory(), options);
+        if (!filename.isEmpty()) {
+            if (dir == 3)
+                filename = QStringLiteral("hsf://") + filename;
+            else if (dir == 4)
+                filename = QStringLiteral("udf://") + filename;
+        }
     }
     else {
+        QString filter = tr("CD-ROM images") % util::DlgFilter(QStringList({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" }));
+        if (cdrom_is_dvd(cdrom[i].type))
+            filter += tr("DVD-RAM images") % util::DlgFilter({ "dvdram", "iso", "vhd", "qcow2" });
+        if (cdrom_is_pd(cdrom[i].type))
+            filter += tr("PD cartridge images") % util::DlgFilter({ "pd", "pdi", "img" });
+        filter += tr("Archives") % util::DlgFilter(archive_extensions) % tr("All files") % util::DlgFilter({ "*" }, true);
+
         filename = QFileDialog::getOpenFileName(parentWidget, QString(),
-                                                getMediaOpenDirectory(),
-                                                tr("CD-ROM images") % util::DlgFilter(QStringList({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })) % tr("Archives") % util::DlgFilter(archive_extensions) % tr("All files") % util::DlgFilter({ "*" }, true));
+                                                getMediaOpenDirectory(), filter);
     }
 
     if (filename.isEmpty())
@@ -960,6 +1009,84 @@ MediaMenu::cdromInsertBlank(int i, int type)
 
     // Add a blank disc; the drive reports the change
     cdrom_insert_blank(&cdrom[i], fileName.toUtf8().constData(), type);
+}
+
+void
+MediaMenu::cdromNewDvdRam(int i)
+{
+    QFileDialog::Options options;
+#ifdef Q_OS_LINUX
+    options |= QFileDialog::DontUseNativeDialog;
+#endif
+    const QString vhdFilter   = tr("Dynamic VHD images") % util::DlgFilter({ "vhd" });
+    const QString qcow2Filter = tr("QCOW2 images") % util::DlgFilter({ "qcow2" });
+    const QString isoFilter   = tr("ISO DVD-RAM images") % util::DlgFilter({ "iso" });
+    const QString rawFilter   = tr("Raw DVD-RAM images") % util::DlgFilter({ "dvdram" }, true);
+    QString       selected    = vhdFilter.left(vhdFilter.length() - 2);
+
+    // A blank 4.7 GB disc, in a hard disk image format
+    QString fileName = QFileDialog::getSaveFileName(parentWidget, tr("DVD-RAM image"),
+                                                    getMediaOpenDirectory(),
+                                                    vhdFilter % qcow2Filter % isoFilter % rawFilter,
+                                                    &selected, options);
+    if (fileName.isEmpty())
+        return;
+
+    if (!cdrom_image_is_dvdram(fileName.toUtf8().constData()) &&
+        !fileName.endsWith(".iso", Qt::CaseInsensitive)) {
+        if (selected.startsWith(qcow2Filter.left(qcow2Filter.length() - 2)))
+            fileName += ".qcow2";
+        else if (selected.startsWith(isoFilter.left(isoFilter.length() - 2)))
+            fileName += ".iso";
+        else if (selected.startsWith(rawFilter))
+            fileName += ".dvdram";
+        else
+            fileName += ".vhd";
+    }
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const int ret = cdrom_create_dvdram(fileName.toUtf8().constData(), 0);
+    QApplication::restoreOverrideCursor();
+
+    if (ret) {
+        QMessageBox::critical(parentWidget, tr("Unable to create image"),
+                              tr("The DVD-RAM image could not be created:\n%1").arg(fileName));
+        return;
+    }
+
+    cdromMount(i, fileName);
+}
+
+void
+MediaMenu::cdromNewPd(int i)
+{
+    QFileDialog::Options options;
+#ifdef Q_OS_LINUX
+    options |= QFileDialog::DontUseNativeDialog;
+#endif
+    const QString pdFilter = tr("PD cartridge images") % util::DlgFilter({ "pd" }, true);
+    QString       fileName = QFileDialog::getSaveFileName(parentWidget, tr("PD cartridge image"),
+                                                          getMediaOpenDirectory(),
+                                                          pdFilter,
+                                                          nullptr, options);
+    if (fileName.isEmpty())
+        return;
+
+    if (!fileName.endsWith(".pd", Qt::CaseInsensitive) &&
+        !fileName.endsWith(".pdi", Qt::CaseInsensitive))
+        fileName += ".pd";
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const int ret = cdrom_create_pd(fileName.toUtf8().constData(), 0);
+    QApplication::restoreOverrideCursor();
+
+    if (ret) {
+        QMessageBox::critical(parentWidget, tr("Unable to create image"),
+                              tr("The PD cartridge image could not be created:\n%1").arg(fileName));
+        return;
+    }
+
+    cdromMount(i, fileName);
 }
 
 void
@@ -1053,6 +1180,10 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
                 img_icon          = QIcon(":/settings/qt/icons/hd_dvdrom_image.ico");
                 folder_icon       = QIcon(":/settings/qt/icons/hd_dvdrom_folder.ico");
                 host_icon         = QIcon(":/settings/qt/icons/hd_dvdrom_host.ico");
+            } else if (cdrom_is_dvdram(t)) {
+                img_icon          = QIcon(":/settings/qt/icons/dvdram_image.ico");
+                folder_icon       = QIcon(":/settings/qt/icons/dvdram_folder.ico");
+                host_icon         = QIcon(":/settings/qt/icons/dvdram_host.ico");
             } else if (cdrom_is_dvd(t)) {
                 img_icon          = QIcon(":/settings/qt/icons/dvdrom_image.ico");
                 folder_icon       = QIcon(":/settings/qt/icons/dvdrom_folder.ico");
@@ -1081,9 +1212,21 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
                 menu_item_name = tr("Host CD/DVD Drive (%1)").arg(fn.right(fn.length() - 8));
 #endif
             } else {
-                fi.setFile(fn);
+                QString real_fn = fn;
+                QString tag;
+                if (real_fn.left(6) == "hsf://") {
+                    real_fn = real_fn.mid(6);
+                    tag     = tr("[High Sierra] ");
+                } else if (real_fn.left(6) == "udf://") {
+                    real_fn = real_fn.mid(6);
+                    tag     = tr("[UDF] ");
+                } else if (real_fn.left(5) == "wp://") {
+                    real_fn = real_fn.mid(5);
+                    tag     = QStringLiteral("🔒 ");
+                }
+                fi.setFile(real_fn);
                 menu_icon      = fi.isDir() ? folder_icon : img_icon;
-                menu_item_name = fn.isEmpty() ? tr("Reload previous image") : fn;
+                menu_item_name = fn.isEmpty() ? tr("Reload previous image") : (tag + real_fn);
             }
             imageHistoryUpdatePos->setIcon(menu_icon);
             break;
@@ -1218,6 +1361,12 @@ MediaMenu::cdromUpdateMenu(int i)
         host_icon         = QIcon(":/settings/qt/icons/hd_dvdrom_host.ico");
         unmute_icon       = QIcon(":/settings/qt/icons/hd_dvdrom_unmute.ico");
         drv_icon          = QIcon(":/settings/qt/icons/hd_dvdrom.ico");
+    } else if (cdrom_is_dvdram(t)) {
+        img_icon          = QIcon(":/settings/qt/icons/dvdram_image.ico");
+        folder_icon       = QIcon(":/settings/qt/icons/dvdram_folder.ico");
+        host_icon         = QIcon(":/settings/qt/icons/dvdram_host.ico");
+        unmute_icon       = QIcon(":/settings/qt/icons/dvdram_unmute.ico");
+        drv_icon          = QIcon(":/settings/qt/icons/dvdram.ico");
     } else if (cdrom_is_dvd(t)) {
         img_icon          = QIcon(":/settings/qt/icons/dvdrom_image.ico");
         folder_icon       = QIcon(":/settings/qt/icons/dvdrom_folder.ico");
@@ -1261,10 +1410,22 @@ MediaMenu::cdromUpdateMenu(int i)
         name2     = menu_item_name;
         menu_icon = host_icon;
     } else {
-        QFileInfo fi(cdrom[i].image_path);
+        QString real_name = name;
+        QString tag;
+        if (real_name.left(6) == "hsf://") {
+            real_name = real_name.mid(6);
+            tag       = tr("[High Sierra] ");
+        } else if (real_name.left(6) == "udf://") {
+            real_name = real_name.mid(6);
+            tag       = tr("[UDF] ");
+        } else if (real_name.left(5) == "wp://") {
+            real_name = real_name.mid(5);
+            tag       = QStringLiteral("🔒 ");
+        }
+        QFileInfo fi(real_name);
 
-        menu_item_name = name.isEmpty() ? QString() : fi.fileName();
-        name2          = name;
+        menu_item_name = name.isEmpty() ? QString() : (tag + fi.fileName());
+        name2          = name.isEmpty() ? QString() : (tag + real_name);
         if (name.isEmpty())
             menu_icon = drv_icon;
         else

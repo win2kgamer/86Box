@@ -121,17 +121,29 @@ recalc_ad1848_filter(const int playback_freq, void *priv)
 {
     ad1848_t *ad1848 = (ad1848_t *) priv;
 
-    /* Cutoff frequency = playback * 0.45 (AD1848)/playback * 0.4 (later chips) */
+    /* The DAC's interpolation filter, as far as it reaches below half the playback rate (the host rate follows
+       the playback rate). Fitted to the datasheet plots: the AD1848K is flat up to 0.46 Fs and 5 dB down at
+       0.49 Fs; the CS4231A starts to fall at 0.40 Fs and is 2.5 dB down at 0.45 Fs and 8.6 dB at 0.49 Fs, a
+       gentler slope that takes a shorter window. */
+    const int    is_ad1848 = (ad1848->type == AD1848_TYPE_DEFAULT);
+    const double fC        = is_ad1848 ? 0.485 : 0.4725;
+    const int    taps      = is_ad1848 ? SB16_NCoef : 35;
+    const int    first     = (SB16_NCoef - taps) / 2;
     int          n;
-    /* The host rate follows the playback rate, so there is nothing above the cutoff to remove. */
-    const double fC = (ad1848->type == AD1848_TYPE_DEFAULT) ? 0.45 : 0.4;
 
     (void) playback_freq;
 
     for (n = 0; n < SB16_NCoef; n++) {
+        const int k = n - first;
+
+        if ((k < 0) || (k >= taps)) {
+            low_fir_ad1848_coef[n] = 0.0;
+            continue;
+        }
+
         /* Blackman window */
-        const double w = 0.42 - (0.5 * cos((2.0 * n * M_PI) / (double) (SB16_NCoef - 1))) +
-                     (0.08 * cos((4.0 * n * M_PI) / (double) (SB16_NCoef - 1)));
+        const double w = 0.42 - (0.5 * cos((2.0 * k * M_PI) / (double) (taps - 1))) +
+                     (0.08 * cos((4.0 * k * M_PI) / (double) (taps - 1)));
         /* Sinc filter */
         const double h = sinc(2.0 * fC * ((double) n - ((double) (SB16_NCoef - 1) / 2.0)));
 
@@ -309,6 +321,17 @@ ad1848_updatefreq(ad1848_t *ad1848)
         ad1848->rec_freq        = (int) trunc(rec_freq);
         ad1848->rec_timer_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) ad1848->rec_freq));
     }
+
+    /* Drivers set the rate before they start playback, so that the source
+       runs at it from the first sample on. */
+    sound_source_set_rate(ad1848->src, (double) ad1848->freq);
+}
+
+void
+ad1848_set_source(ad1848_t *ad1848, void *src)
+{
+    ad1848->src = src;
+    sound_source_set_rate(ad1848->src, (double) ad1848->freq);
 }
 
 uint8_t
@@ -1594,7 +1617,8 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
                 attenuation -= 48.0;
         }
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude: 1.5 dB per code (AD1848K, CS4231A and CS4236B data sheets) */
+        attenuation = pow(10, attenuation / 20);
 
         ad1848_vols_7bits[c] = (int) (attenuation * 65536);
     }
@@ -1612,7 +1636,8 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude: +12 to -34.5 dB in 1.5 dB steps */
+        attenuation = pow(10, attenuation / 20);
 
         ad1848_vols_5bits_aux_gain[c] = (attenuation * 65536);
     }

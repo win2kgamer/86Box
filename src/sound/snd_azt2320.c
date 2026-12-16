@@ -307,8 +307,6 @@ azt2320_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     azt2320_t *azt2320 = (azt2320_t *) priv;
 
-    sound_source_set_rate(azt2320->src_wss, (azt2320->ad1848.enable && azt2320->ad1848.freq > 0) ? (double) azt2320->ad1848.freq : 0.0);
-
     /* wss part */
     ad1848_update(&azt2320->ad1848);
     for (int c = 0; c < len * 2; c += 2) {
@@ -486,6 +484,7 @@ azt2320_init(UNUSED(const device_t *info))
     azt2320->src_wss        = sound_source_add_stream(I_NORMAL, azt2320_get_buffer, azt2320);
     sound_source_set_label(azt2320->src_wss, "WSS");
     azt2320->ad1848.clock   = sound_source_get_pos_ptr(azt2320->src_wss);
+    ad1848_set_source(&azt2320->ad1848, azt2320->src_wss);
     azt2320->sb->src_snd    = sound_source_add_stream(I_NORMAL, azt2320_get_sbpro_buffer, azt2320);
     sound_source_set_label(azt2320->sb->src_snd, "Sound Blaster");
     azt2320->sb->dsp.clock  = sound_source_get_pos_ptr(azt2320->sb->src_snd);
@@ -549,9 +548,10 @@ azt2320_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, 0 to 3 dB would all give 1 */
+        attenuation = pow(10, attenuation / 20);
 
-        azt2320_input_gain_vols_4bits[c] = (int) (attenuation);
+        azt2320_input_gain_vols_4bits[c] = attenuation;
     }
 
     /* AZT2320 lacks a lowpass filter */

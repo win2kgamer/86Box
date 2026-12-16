@@ -97,6 +97,7 @@ typedef struct sensation_t {
     int     midi_w;
     int     midi_used;
     int     uart_in;
+    midi_tx_t midi_tx;
     int     uart_out;
     int     sysex;
 
@@ -176,6 +177,8 @@ typedef struct sensation_t {
     int       rec_dma_byte; /* bytes of that unit already gone */
     int       rec_above[2];  /* the FIFO was above its level at the last check */
 } sensation_t;
+
+static void sensation_mma_follow_rate(sensation_t *dev);
 
 void sensation_mma_timer_poll(void *priv);
 void sensation_mma_update(sensation_t *dev);
@@ -942,12 +945,16 @@ sensation_mma_write(uint16_t addr, uint8_t val, void *priv)
                     } else
                         dev->sensation_mma_status &= ~0x8c;
 
+                    if (!dev->uart_out) {
+                        midi_tx_reset(&dev->midi_tx);
+                        dev->sensation_mma_status &= ~0x08;
+                    }
                     sensation_update_mma_irq_status(dev);
                     break;
 
                 case 0xe:
                     if (dev->uart_out) {
-                        midi_raw_out_byte(val);
+                        midi_tx_write(&dev->midi_tx, val);
 
                         dev->sensation_mma_status &= ~0x08;
                         sensation_update_mma_irq_status(dev);
@@ -957,9 +964,11 @@ sensation_mma_write(uint16_t addr, uint8_t val, void *priv)
                 default:
                     break;
             }
-            dev->sensation_mma_regs[0][dev->sensation_mma_addr] = val;
+            if (dev->sensation_mma_addr < 0xe)
+                dev->sensation_mma_regs[0][dev->sensation_mma_addr] = val;
             if ((dev->sensation_mma_addr == 0x9) || (dev->sensation_mma_addr == 0xc))
                 sensation_mma_rec_update(dev);
+            sensation_mma_follow_rate(dev);
             break;
         case 7:
             if (dev->sensation_mma_addr >= 0xe)
@@ -1019,6 +1028,7 @@ sensation_mma_write(uint16_t addr, uint8_t val, void *priv)
             dev->sensation_mma_regs[1][dev->sensation_mma_addr] = val;
             if ((dev->sensation_mma_addr == 0x9) || (dev->sensation_mma_addr == 0xc))
                 sensation_mma_rec_update(dev);
+            sensation_mma_follow_rate(dev);
             break;
 
         default:
@@ -1113,8 +1123,10 @@ sensation_mma_read(uint16_t addr, void *priv)
             sensation_update_mma_irq_status(dev);
             break;
         case 5:
-            if (dev->sensation_mma_addr >= 0xf)
+            if (dev->sensation_mma_addr >= 0xf) {
                 temp = 0xff;
+                break;
+            }
             switch (dev->sensation_mma_addr) {
                 case 6: /*Timer 2 low*/
                     dev->sensation_mma.timer2_read = dev->sensation_mma.timer2_count;
@@ -1150,7 +1162,7 @@ sensation_mma_read(uint16_t addr, void *priv)
             }
             break;
         case 7:
-            if (dev->sensation_mma_addr >= 0xf)
+            if (dev->sensation_mma_addr >= 0xe)
                 temp = 0xff;
             else if (dev->sensation_mma_addr == 0xb) /* PCM data (the record FIFO) */
                 temp = sensation_mma_fifo_read(dev, 1);
@@ -1253,7 +1265,7 @@ sensation_mma_timer_poll(void *priv)
 
     if (dev->sensation_midi_ctrl & 0x3f) {
         if ((dev->sensation_midi_ctrl & 0x3f) != 0x3f) {
-            if (dev->uart_out)
+            if (dev->uart_out && midi_tx_ready(&dev->midi_tx))
                 dev->sensation_mma_status |= 0x08;
             if (dev->sensation_midi_ctrl & 0x10)
                 dev->sensation_mma_status |= 0x80;
@@ -1344,20 +1356,24 @@ sensation_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     dev->opl.reset_buffer(dev->opl.priv);
 }
 
+/* The MMA source runs at the rate of the channel that plays, set when the
+   guest writes the channel's registers, before it starts playback. */
+static void
+sensation_mma_follow_rate(sensation_t *dev)
+{
+    const int ch     = (!dev->sensation_mma_enable[0] && dev->sensation_mma_enable[1]) ? 1 : 0;
+    const int period = mma_sample_period(dev->sensation_mma_regs[ch][9]);
+
+    if (period > 0)
+        sound_source_set_rate(dev->src_mma, 1000000.0 / (period * 1.88964));
+}
+
 static void
 sensation_get_mma_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     sensation_t *dev = (sensation_t *) priv;
 
     sensation_mma_update(dev);
-
-    {
-        const int ch     = (!dev->sensation_mma_enable[0] && dev->sensation_mma_enable[1]) ? 1 : 0;
-        const int period = mma_sample_period(dev->sensation_mma_regs[ch][9]);
-
-        if (period > 0)
-            sound_source_set_rate(dev->src_mma, 1000000.0 / (period * 1.88964));
-    }
 
     for (uint16_t c = 0; c < len * 2; c += 2) {
         int16_t l = (dev->mma_buffer[0][c >> 1] * dev->wave_vol_l) / 32768.0;
@@ -1465,6 +1481,7 @@ sensation_init(const device_t *info)
 
     dev->visdac_freq = 44100;
     dev->visdac_timer_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) dev->visdac_freq));
+    midi_tx_init(&dev->midi_tx, NULL, 1, NULL, NULL);
     timer_add(&dev->sensation_mma_timer_count, sensation_mma_timer_poll, dev, 1);
     timer_add(&dev->visdac_timer_count, sensation_visdac_poll, dev, 1);
 

@@ -1632,8 +1632,6 @@ azt2316a_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     azt2316a_t *azt2316a = (azt2316a_t *) priv;
 
-    sound_source_set_rate(azt2316a->src_wss, (azt2316a->ad1848.enable && azt2316a->ad1848.freq > 0) ? (double) azt2316a->ad1848.freq : 0.0);
-
     /* wss part */
     ad1848_update(&azt2316a->ad1848);
     for (int c = 0; c < len * 2; c += 2) {
@@ -2110,6 +2108,7 @@ azt_init(const device_t *info)
     azt2316a->src_wss        = sound_source_add_stream(I_NORMAL, azt2316a_get_buffer, azt2316a);
     sound_source_set_label(azt2316a->src_wss, "WSS");
     azt2316a->ad1848.clock   = sound_source_get_pos_ptr(azt2316a->src_wss);
+    ad1848_set_source(&azt2316a->ad1848, azt2316a->src_wss);
     azt2316a->sb->src_snd    = sound_source_add_stream(I_NORMAL, azt2316a_get_sbpro_buffer, azt2316a);
     sound_source_set_label(azt2316a->sb->src_snd, "Sound Blaster");
     azt2316a->sb->dsp.clock  = sound_source_get_pos_ptr(azt2316a->sb->src_snd);
@@ -2185,7 +2184,8 @@ azt_init(const device_t *info)
             if (c & 0x10)
                 attenuation -= 24.0;
 
-            attenuation = pow(10, attenuation / 10);
+            /* dB of amplitude: +12 to -34.5 dB in 1.5 dB steps */
+            attenuation = pow(10, attenuation / 20);
 
             aztpr16_vols_5bits[c] = (attenuation * 65536);
         }
@@ -2245,7 +2245,8 @@ azt_init(const device_t *info)
             if (c & 0x10)
                 attenuation -= 24.0;
 
-            attenuation = pow(10, attenuation / 10);
+            /* dB of amplitude: +12 to -34.5 dB in 1.5 dB steps */
+            attenuation = pow(10, attenuation / 20);
 
             aztpr16_vols_5bits[c] = (attenuation * 65536);
         }
@@ -2277,9 +2278,10 @@ azt_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        /* dB of amplitude, kept as a fraction: truncated, 0 to 3 dB would all give 1 */
+        attenuation = pow(10, attenuation / 20);
 
-        azt2316a_input_gain_vols_4bits[c] = (int) (attenuation);
+        azt2316a_input_gain_vols_4bits[c] = attenuation;
     }
 
     /* AZT2316A/2316R lack a lowpass filter */

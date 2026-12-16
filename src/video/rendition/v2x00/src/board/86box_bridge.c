@@ -735,13 +735,13 @@ static void rdv86_debug_poll(rdv86 *d) {
 }
 #endif
 
-static void rdv86_run_engine(rdv86 *d, unsigned budget) {
+static void rdv86_run_engine(rdv86 *d, unsigned budget, bool work_confirmed) {
     if (d->engine_sclk_debt) {
         const uint64_t pay = d->engine_sclk_debt < budget ? d->engine_sclk_debt : budget;
         d->engine_sclk_debt -= pay;
         budget -= (unsigned)pay;
     }
-    if (!budget || !rdv_board_work_pending(&d->board))
+    if (!budget || (!work_confirmed && !rdv_board_work_pending(&d->board)))
         return;
     const uint64_t clock_before = d->board.clock;
     d->engine_running = true;
@@ -782,7 +782,7 @@ static void rdv86_sync_engine_control(rdv86 *d) {
     if (clocks > d->engine_slice_accounted) {
         const unsigned budget = clocks - d->engine_slice_accounted;
         d->engine_slice_accounted = clocks;
-        rdv86_run_engine(d, budget);
+        rdv86_run_engine(d, budget, false);
         rdv86_update_irq(d);
     }
 }
@@ -792,7 +792,11 @@ static void rdv86_tick(void *opaque) {
 #ifdef RDV2X_DEBUG_MENU
     rdv86_debug_poll(d);
 #endif
-    const bool have_work = d->engine_sclk_debt > 0u || rdv_board_work_pending(&d->board);
+    const bool have_debt = d->engine_sclk_debt > 0u;
+    /* Clock budgeting only advances the fractional clock phase. Reuse a
+     * confirmed work check within this callback. Debt alone proves no work. */
+    const bool work_confirmed = !have_debt && rdv_board_work_pending(&d->board);
+    const bool have_work = have_debt || work_confirmed;
     if (have_work || d->engine_slice_accounted) {
         /* Work discovered on the idle tick receives a single active slice. */
         const unsigned elapsed = d->engine_timer_us == RDV86_IDLE_QUANTUM_US
@@ -801,7 +805,7 @@ static void rdv86_tick(void *opaque) {
         if (rdv_clock_budget(&d->engine_clock, elapsed, &d->engine_clock_phase, &budget) != RDV_OK)
             rdv86_report_board_fault(d, RDV_ERR_CONFIG);
         else if (budget > d->engine_slice_accounted)
-            rdv86_run_engine(d, budget - d->engine_slice_accounted);
+            rdv86_run_engine(d, budget - d->engine_slice_accounted, work_confirmed);
     }
     rdv86_update_irq(d);
 #ifdef RDV86_TRACE_LEGACY_VGA
@@ -892,18 +896,18 @@ static void rdv86_native_draw_scanline(rdv86 *d) {
     const bool first_field = !interlace || c->even_frame;
     if (c->line == 0u && first_field) {
         if (monitor->mon_xsize != (int)output_width || monitor->mon_ysize != (int)output_height ||
-            video_force_resize_get_monitor(d->vga.svga.monitor_index)) {
+            video_force_resize_get_monitor(d->vga.svga.monitor)) {
             monitor->mon_xsize = (int)output_width;
             monitor->mon_ysize = (int)output_height;
             set_screen_size_monitor((int)output_width, (int)output_height,
-                                    d->vga.svga.monitor_index);
-            video_force_resize_set_monitor(0, d->vga.svga.monitor_index);
+                                    d->vga.svga.monitor);
+            video_force_resize_set_monitor(0, d->vga.svga.monitor);
         }
         monitor->mon_res_x = (double)output_width;
         monitor->mon_res_y = (double)output_height;
         monitor->mon_bpp = c->bytes_per_pixel == 1u ? 8 : (int)(c->bytes_per_pixel * 8u);
         rdv86_native_drain_scanout(d);
-        video_wait_for_buffer_monitor(d->vga.svga.monitor_index);
+        video_wait_for_buffer_monitor(d->vga.svga.monitor);
         d->native_buffer_owned = true;
     }
     /* Interlaced fields weave into one host frame. Present only after
@@ -913,7 +917,7 @@ static void rdv86_native_draw_scanline(rdv86 *d) {
         rdv86_native_drain_scanout(d);
     if (c->line == c->height && (!interlace || !c->even_frame)) {
         video_blit_memtoscreen_monitor(0, 0, (int)output_width, (int)output_height,
-                                       d->vga.svga.monitor_index);
+                                       d->vga.svga.monitor);
         d->native_buffer_owned = false;
         monitor->mon_changeframecount = 2;
     }
@@ -923,7 +927,7 @@ static void rdv86_native_draw_scanline(rdv86 *d) {
         if (monitor->target_buffer->h <= (int)output_y)
             return;
         if (!d->native_buffer_owned) {
-            video_wait_for_buffer_monitor(d->vga.svga.monitor_index);
+            video_wait_for_buffer_monitor(d->vga.svga.monitor);
             d->native_buffer_owned = true;
         }
         uint32_t *dst = monitor->target_buffer->line[output_y];
@@ -963,7 +967,7 @@ static void rdv86_native_poll(void *opaque) {
     }
     /* RDV-EVID-131: vertical retrace latches VertIntr independently of its
      * enable bit. The PCI line follows the current interrupt-enable mask. */
-    const bool old_retrace = (rdv_native_crtc_vga_status(c) & 8u) != 0u;
+    const uint32_t previous_line = c->line;
     if (c->pll_settle_us > 0.0) {
         c->pll_settle_us -= c->line_us;
         if (c->pll_settle_us < 0.0)
@@ -975,12 +979,13 @@ static void rdv86_native_poll(void *opaque) {
         rdv_fabric_set_blank(&d->board.fabric, c->line >= c->height);
         rdv86_update_scanout_timing(d);
     }
-    if (!old_retrace && (rdv_native_crtc_vga_status(c) & 8u)) {
+    if (c->line != previous_line && c->line == rdv_native_crtc_vsync_start(c)) {
         d->board.interrupt_status |= 1u;
         d->board.device.risc.riscintr |= 1u;
         rdv86_update_irq(d);
     }
-    rdv86_native_draw_scanline(d);
+    if (c->line <= c->height)
+        rdv86_native_draw_scanline(d);
     timer_on_auto(&d->native_timer, c->line_us);
 }
 
@@ -1245,10 +1250,10 @@ static void native_write(rdv86 *d, unsigned offset, unsigned width, uint32_t val
     /* RDV-EVID-134: custom native handlers must charge the PCI access
      * timing supplied by 86Box, just as its other PCI video adapters do.
      * Otherwise guest FIFO producers outrun the timer-driven processor. */
-    const monitor_t *monitor = d->vga.svga.monitor;
-    sub_cycles(width == 4u   ? monitor->mon_video_timing_write_l
-               : width == 2u ? monitor->mon_video_timing_write_w
-                             : monitor->mon_video_timing_write_b);
+    const video_timing_t *timing = video_timing_get(&d->vga.svga.timing);
+    sub_cycles(width == 4u   ? timing->write_l
+               : width == 2u ? timing->write_w
+                             : timing->write_b);
     const bool fifo_dword = offset <= 0x0cu && width == 4u;
     if ((offset <= 0x42u && offset + width > 0x42u) ||
         (offset <= 0x48u && offset + width > 0x48u))
@@ -1369,10 +1374,10 @@ static void native_write(rdv86 *d, unsigned offset, unsigned width, uint32_t val
 #endif
 }
 static uint32_t native_host_read(rdv86 *d, unsigned offset, unsigned width) {
-    const monitor_t *monitor = d->vga.svga.monitor;
-    sub_cycles(width == 4u   ? monitor->mon_video_timing_read_l
-               : width == 2u ? monitor->mon_video_timing_read_w
-                             : monitor->mon_video_timing_read_b);
+    const video_timing_t *timing = video_timing_get(&d->vga.svga.timing);
+    sub_cycles(width == 4u   ? timing->read_l
+               : width == 2u ? timing->read_w
+                             : timing->read_b);
     /* Context control reads observe elapsed time within the slice. FIFO
      * polling still uses the scheduled clock. */
     if (offset == 0x42u || offset == 0x48u || offset == 0x4au || offset == 0x64u)
@@ -1573,7 +1578,7 @@ static void rdv86_update_legacy(rdv86 *d) {
                 timer_on_auto(&d->native_timer, d->native_crtc.line_us);
             } else {
                 timer_disable(&d->native_timer);
-                video_force_resize_set_monitor(1, d->vga.svga.monitor_index);
+                video_force_resize_set_monitor(1, d->vga.svga.monitor);
             }
         }
     }
@@ -1628,7 +1633,7 @@ static void rdv86_update_legacy(rdv86 *d) {
          * monitor target buffer. Its register state remains intact. */
         svga_set_override(&d->vga.svga, !show_vga);
         if (show_vga)
-            video_force_resize_set_monitor(1, d->vga.svga.monitor_index);
+            video_force_resize_set_monitor(1, d->vga.svga.monitor);
         svga_recalctimings(&d->vga.svga);
         d->vga.svga.fullchange = d->vga.svga.monitor->mon_changeframecount;
     }
@@ -1862,7 +1867,7 @@ static void *rdv86_init(const device_t *info) {
     (void)rdv_clock_decode(0u, &d->guest_engine_clock);
     d->engine_clock = d->guest_engine_clock;
     d->engine_active_us = rdv86_engine_slice_us(&d->engine_clock);
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &rdv86_timings);
+    video_inform_card(&d->vga.svga.timing, &rdv86_timings, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     if (svga_init(info, &d->vga.svga, d, memory_mb << 20, NULL, rdv86_vga_in, rdv86_vga_out, NULL,
                   NULL) < 0) {
         free(d);
@@ -2036,7 +2041,7 @@ static void *rdv86_init(const device_t *info) {
     d->board.pixel_worker = rdv_pixel_worker_create(d->seed_rom, RDV_SEED_ROM_WORDS);
     d->scanout = rdv_native_scanout_create();
     if (d->scanout)
-        video_set_target_release_monitor(d->vga.svga.monitor_index, rdv86_release_native_target, d);
+        video_set_target_release_monitor(d->vga.svga.monitor, rdv86_release_native_target, d);
 #endif
     rdv86_schedule_engine(d, false);
     return d;
@@ -2080,7 +2085,7 @@ static void rdv86_close(void *opaque) {
         i2c_gpio_close(d->i2c);
 #ifdef RDV2X_THREADED_PIXELS
     if (d->scanout)
-        video_set_target_release_monitor(d->vga.svga.monitor_index, NULL, NULL);
+        video_set_target_release_monitor(d->vga.svga.monitor, NULL, NULL);
     rdv_native_scanout_destroy(d->scanout);
     rdv_pixel_worker_destroy(d->board.pixel_worker);
 #endif
