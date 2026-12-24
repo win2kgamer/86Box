@@ -105,18 +105,25 @@ add_library(vid OBJECT
     vid_hercules_incolor.c
 
     # Other early CGA-era cards
+    vid_vaxmate.c
+    vid_mindset.c
     vid_3270pc.c
     vid_genius.c
     vid_sigma.c
-    vid_vaxmate.c
 
     # PGC / IM1024 / WY700 high-resolution
     vid_pgc.c
     vid_im1024.c
     # NEC PC-9801 dual GDC / GRCG / EGC
     vid_upd7220.c
+    vid_ec1834_col.c
     vid_pc98_core.c
+    vid_pc98_cg.c
+    vid_egc.c
+    vid_pegc.c
+    vid_pc98_render.c
     vid_pc98.c
+    vid_ga1280a.c
     vid_pc98_wab.c
     vid_wy700.c
 
@@ -235,6 +242,7 @@ add_library(vid OBJECT
     # Generic
     vid_bochs_vbe.c
     vid_cyrix_gxm.c
+    char_lcd.c
     vid_hd44780.c
 )
 

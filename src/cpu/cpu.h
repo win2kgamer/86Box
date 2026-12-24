@@ -326,6 +326,12 @@ typedef struct {
        part is what the displacement's bytes on that page add to eaaddr */
     uint32_t handover_walk;
     uint32_t handover_walk_part;
+
+#    if defined(__aarch64__) || defined(_M_ARM64) || defined(__amd64__) || defined(_M_X64)
+    /* 0 once C may have run since the block link routine last made every
+       check, else what lets it take its short way (build_link_routine()). */
+    uint32_t link_short;
+#    endif
 #endif
 } cpu_state_t;
 
@@ -348,9 +354,9 @@ typedef struct {
    ADD/SUB/MUL/DIV/SQRT results to single, so such blocks are compiled
    with a round-to-single uop after each of those ops. */
 #define CPU_STATUS_FPU_PC24 (1 << 5)
-/* x87 rounding control != nearest: only FADD's memory-operand form
-   bails to the interpreter for it (other FPU arith always rounds to
-   nearest); such blocks must not be reused once RC changes. */
+/* x87 rounding control != nearest: FADD's memory-operand form and the
+   FDIV family compile differently for it (other FPU arith always rounds
+   to nearest); such blocks must not be reused once RC is nearest. */
 #define CPU_STATUS_FPU_RC_NZ (1 << 6)
 #define CPU_STATUS_FLAGS 0xff
 
@@ -784,11 +790,41 @@ extern void     cpu_apic_base_msr_write_current(uint64_t val);
 
 extern void exec386_2386(int32_t cycs);
 extern void cpu_bus_stall(int clocks);
-extern int  cpu_pc98_vx_bus_active(void);
-extern void cpu_pc98_memory_wait(uint32_t addr, unsigned size);
-extern void cpu_pc98_io_wait(uint16_t port, unsigned size);
+/* Non-zero only on PC-98 machines; keeps the PC-98 bus hooks off the hot paths of everything else. */
+extern int  cpu_pc98_hooks;
+extern int  cpu_pc98_vx_bus_active_impl(void);
+extern void cpu_pc98_memory_wait_impl(uint32_t addr, unsigned size);
+extern void cpu_pc98_io_wait_impl(uint16_t port, unsigned size);
 extern void cpu_pc98_interrupt_wait(void);
-extern int  cpu_pc98_prefetch_cycles(uint32_t addr);
+extern int  cpu_pc98_prefetch_cycles_impl(uint32_t addr);
+extern void cpu_pc98_hooks_update(void);
+
+static inline int
+cpu_pc98_vx_bus_active(void)
+{
+    return cpu_pc98_hooks && cpu_pc98_vx_bus_active_impl();
+}
+
+static inline void
+cpu_pc98_memory_wait(uint32_t addr, unsigned size)
+{
+    if (cpu_pc98_hooks)
+        cpu_pc98_memory_wait_impl(addr, size);
+}
+
+static inline void
+cpu_pc98_io_wait(uint16_t port, unsigned size)
+{
+    if (cpu_pc98_hooks)
+        cpu_pc98_io_wait_impl(port, size);
+}
+
+static inline int
+cpu_pc98_prefetch_cycles(uint32_t addr)
+{
+    return cpu_pc98_hooks ? cpu_pc98_prefetch_cycles_impl(addr) : 0;
+}
+
 static inline void
 cpu_bus_retire(int clocks, uint64_t instruction_tsc)
 {
@@ -827,6 +863,15 @@ extern void x87_reset(void);
 extern int  cpu_effective;
 extern int  cpu_alt_reset;
 extern void cpu_dynamic_switch(int new_cpu);
+
+extern void cpu_reset_clock(void);
+extern void cpu_set_turbo(int turbo);
+extern void cpu_set_clock_divider(int divider);
+
+extern int  cpu_turbo_button_available(void);
+extern int  cpu_turbo_button_get(void);
+extern void cpu_turbo_button_set(int turbo);
+extern void cpu_turbo_button_process(void);
 
 extern void cpu_ven_reset(void);
 

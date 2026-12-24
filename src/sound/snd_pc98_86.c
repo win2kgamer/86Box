@@ -27,6 +27,7 @@
 #include <86box/device.h>
 #include <86box/gameport.h>
 #include <86box/io.h>
+#include <86box/machine.h>
 #include <86box/mem.h>
 #include <86box/pic.h>
 #include <86box/plat_unused.h>
@@ -78,6 +79,40 @@ static const char *const pc98_86_rom_adpcm[] = {
 #define PC98_86_FIFO_MASK  0x7fffu
 #define PC98_86_COUNT_MASK 0xffffu
 
+/*
+ * The A466h attenuator, by four-bit step, in units of
+ * PC98_OPN_GAIN_UNITY. It is the mean of two boards' line-out
+ * measurements, in dB against step 0:
+ *   0.000 -0.913 -2.064 -3.500 -5.280 -7.376 -9.721 -12.317
+ *   -15.235 -18.309 -21.450 -24.691 -28.075 -36.407 -63.942 -88.653
+ * The boards differ by up to 0.3 dB through step 8 and 2.7 dB at
+ * step E. Select 101 (the PCM) and select 000 (the whole OPNA output: FM,
+ * SSG, rhythm and ADPCM-B) follow the same law. Bit 4 is ignored, and the
+ * other selects change nothing on this board. (MiSTer_PC9821
+ * docs/probes, PCMVOL, PCMVOL2, PCMVOL3 and ADPCMB2.)
+ */
+static const int32_t pc98_86_atten_gain[16] = {
+    32768, 29499, 25837, 21900, 17842, 14017, 10700, 7936,
+    5672,  3981,  2773,  1909,  1293,  496,   21,    1
+};
+
+/*
+ * The board's analog summing, against the FM: a TL-0 sine against SSG
+ * channel A at level 15 is -8.79 dB (RMS against RMS), and the PCM's
+ * full-scale sine at step 0 is +15.31 dB (amplitudes). In 86Box's default
+ * YM2608 mix these are -12.53 and +18.09 dB, so the SSG is raised by
+ * 3.74 dB and the PCM lowered by 2.78 dB. The rhythm (-5.76 against
+ * -5.88 dB) and ADPCM-B (+5.92 against +5.76 dB) are summed inside the
+ * chip and already agree. (MiSTer_PC9821 docs/probes, SNDTEST-balance,
+ * PCMVOL3 and ADPCMB2.)
+ */
+#define PC98_86_SSG_GAIN 50402
+#define PC98_86_PCM_GAIN 23798
+
+/* A466h selects, bits 7-5. */
+#define PC98_86_SEL_OPNA 0u
+#define PC98_86_SEL_PCM  5u
+
 /* PCM control register, A468h. */
 #define PC98_86_CTL_RATE 0x07u
 #define PC98_86_CTL_RST  0x08u /* FIFO reset            */
@@ -97,6 +132,7 @@ typedef struct pc98_86_t {
     rom_t      *bios;
     int         has_rom;
     int         enabled;
+    int         xe10_pcm_opna_conflict;
 
     uint8_t *adpcm_rom;
 
@@ -115,7 +151,7 @@ typedef struct pc98_86_t {
     int      pcm_line; /* the FIFO interrupt output, until acknowledged */
 
     uint8_t id_mask;
-    uint8_t vol[8];
+    uint8_t atten[8]; /* A466h attenuation step per select */
 
     /* PCM engine */
     pc_timer_t dac_timer;
@@ -215,9 +251,9 @@ pc98_86_pcm_update(pc98_86_t *dev, uint32_t position)
     /* Preserve the DAC output over time. The mixer runs once per output
      * buffer, whereas the FIFO can advance hundreds of times within it.
      * Flush before changing the DACs, attenuation or mute state. */
-    const int     volume = (dev->pcm_mute & 1u) ? 0 : dev->vol[5];
-    const int32_t left   = (dev->dac_l * volume) / 15;
-    const int32_t right  = (dev->dac_r * volume) / 15;
+    const int32_t gain  = (dev->pcm_mute & 1u) ? 0 : pc98_86_atten_gain[dev->atten[PC98_86_SEL_PCM]];
+    const int32_t left  = (int32_t) (((int64_t) dev->dac_l * gain * PC98_86_PCM_GAIN) / ((int64_t) PC98_OPN_GAIN_UNITY * PC98_OPN_GAIN_UNITY));
+    const int32_t right = (int32_t) (((int64_t) dev->dac_r * gain * PC98_86_PCM_GAIN) / ((int64_t) PC98_OPN_GAIN_UNITY * PC98_OPN_GAIN_UNITY));
     for (; dev->pcm_buffer_pos < position; dev->pcm_buffer_pos++) {
         dev->pcm_buffer[dev->pcm_buffer_pos * 2]     = left;
         dev->pcm_buffer[dev->pcm_buffer_pos * 2 + 1] = right;
@@ -374,6 +410,12 @@ pc98_86_dac_tick(void *priv)
     if ((dev->pcm_ctrl & PC98_86_CTL_PAUS) || !(dev->pcm_ctrl & PC98_86_CTL_RUN))
         return;
 
+    /* A FIFO held in reset does not drain. Kuro no Danshou stops a sample
+     * by writing 8Bh and leaving it there, playback bit and all; draining
+     * would loop the stale 32 KiB in the RAM until the next sample. */
+    if (dev->pcm_ctrl & PC98_86_CTL_RST)
+        return;
+
     /* The DAC drains an empty FIFO too: the count wraps to FFFFh and the
      * read address carries on through the RAM. Dangel's CD-ROM release
      * (Mink, 1996) relies on it: its driver writes 32 KiB with playback
@@ -477,12 +519,21 @@ pc98_86_joystick_alias_out(uint16_t port, uint8_t val, void *priv)
     }
 }
 
+static int
+pc98_86_opna_enabled(const pc98_86_t *dev)
+{
+    /* On a measured Xe10 the add-in board at 188h stops answering while
+     * the built-in PCM decoder owns A460h. Leave its OPNA state intact so
+     * it can answer again when the decoder is disabled. */
+    return dev->enabled && !(dev->xe10_pcm_opna_conflict && pc98_pcm_internal_claims_port(0xa460u));
+}
+
 static uint8_t
 pc98_86_opna_in(uint16_t port, void *priv)
 {
     pc98_86_t     *dev   = (pc98_86_t *) priv;
     uint8_t        val   = 0xFF;
-    if (!dev->enabled)
+    if (!pc98_86_opna_enabled(dev))
         return 0xffu;
     const uint32_t index = (uint32_t) ((port - dev->base) >> 1);
     if (port & 1u)
@@ -511,7 +562,7 @@ pc98_86_opna_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_86_t     *dev   = (pc98_86_t *) priv;
     const uint32_t index = (uint32_t) ((port - dev->base) >> 1);
-    if (!dev->enabled)
+    if (!pc98_86_opna_enabled(dev))
         return;
     if (port & 1u)
         return;
@@ -595,23 +646,22 @@ pc98_86_pcm_out(uint16_t port, uint8_t val, void *priv)
             break;
 
         case 0xa466u:
-            /* The PCM output is mixer line 5; its four-bit level is active
-             * low. Keep the other line latches for their shared register
-             * behavior, but only line 5 affects this board's PCM DAC. */
+            /* Bits 7-5 select a line, bits 3-0 its attenuation step. */
             pc98_86_pcm_update(dev, (uint32_t) SOUND_CLOCK(dev->clock_pcm, sound_pos_global));
-            if ((val & 0xe0u) == 0xa0u)
-                dev->vol[5] = (uint8_t) ((~val) & 0x0fu);
-            else
-                dev->vol[(val >> 5) & 7u] = (uint8_t) (val & 0x0fu);
+            dev->atten[(val >> 5) & 7u] = (uint8_t) (val & 0x0fu);
+            if (((val >> 5) & 7u) == PC98_86_SEL_OPNA)
+                pc98_opn_set_output_gain(dev->opn, pc98_86_atten_gain[val & 0x0fu]);
             break;
 
         case 0xa468u:
             if (((val & PC98_86_CTL_RATE) != (dev->pcm_ctrl & PC98_86_CTL_RATE)) || !dev->initialised)
                 pc98_86_set_rate(dev, val);
 
-            /* The FIFO resets as bit 3 goes high. Whether holding it high
-             * keeps the FIFO in reset is not measured; every driver seen
-             * writes it high and straight back low. */
+            /* The FIFO resets as bit 3 goes high, and does not play while
+             * it stays high (see pc98_86_dac_tick). That comes from how
+             * Kuro no Danshou uses it, not from a probe. Nor is it
+             * measured whether A46Ch writes are dropped meanwhile; they
+             * are taken here. */
             if ((val & PC98_86_CTL_RST) && !(dev->pcm_ctrl & PC98_86_CTL_RST)) {
                 dev->head = dev->count = 0u;
                 dev->fifo_ovf          = 0;
@@ -779,7 +829,8 @@ pc98_86_reset(void *priv)
     dev->joy_alias_dir      = 0u;
     dev->joy_alias_select   = 0u;
     dev->fm_irq = dev->pcm_irq = dev->pcm_line = 0;
-    memset(dev->vol, 0x0f, sizeof(dev->vol));
+    memset(dev->atten, 0, sizeof(dev->atten));
+    pc98_opn_set_output_gain(dev->opn, PC98_OPN_GAIN_UNITY);
 
     pc98_86_update_irq(dev);
     pc98_86_set_rate(dev, 0u);
@@ -824,6 +875,8 @@ pc98_86_init(const device_t *info)
 
     /* A-Mate onboard sound uses 188h and INT5. */
     dev->base    = (!onboard && device_get_config_int("base")) ? 0x0288u : 0x0188u;
+    dev->xe10_pcm_opna_conflict = !onboard && dev->base == 0x0188u &&
+                                  !strcmp(machine_get_internal_name(), "pc9821xe10");
     dev->irq_sel = onboard ? 0 : (device_get_config_int("irq") & 3);
     dev->irq     = pc98_86_int_irq[dev->irq_sel];
     dev->opn     = pc98_opn_create(PC98_OPN_YM2608, PC98_86_CLOCK, pc98_86_fm_irq,
@@ -832,11 +885,11 @@ pc98_86_init(const device_t *info)
         free(dev);
         return NULL;
     }
-    pc98_opn_set_timer_compat(dev->opn, device_get_config_int("timer_compat"));
 
     dev->src_fm = sound_source_add_stream(I_NORMAL, pc98_86_get_buffer, dev);
     sound_source_set_label(dev->src_fm, "FM");
     pc98_opn_set_clock(dev->opn, sound_source_get_pos_ptr(dev->src_fm));
+    pc98_opn_set_ssg_gain(dev->opn, PC98_86_SSG_GAIN);
     dev->src_pcm = sound_source_add_stream(I_NORMAL, pc98_86_get_pcm_buffer, dev);
     sound_source_set_label(dev->src_pcm, "PCM");
     dev->clock_pcm = sound_source_get_pos_ptr(dev->src_pcm);
@@ -1005,17 +1058,6 @@ static const device_config_t pc98_86_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
-    {
-        .name        = "",
-        .description = "Compatibility",
-        .type        = CONFIG_ADVANCED
-    },
-    {
-        .name        = "timer_compat",
-        .description = "OPN timer flag compatibility",
-        .type        = CONFIG_BINARY,
-        .default_int = 0
-    },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -1034,21 +1076,6 @@ const device_t pc98_86_device = {
     .config        = pc98_86_config
 };
 
-static const device_config_t pc98_86_internal_config[] = {
-    {
-        .name        = "",
-        .description = "Compatibility",
-        .type        = CONFIG_ADVANCED
-    },
-    {
-        .name        = "timer_compat",
-        .description = "OPN timer flag compatibility",
-        .type        = CONFIG_BINARY,
-        .default_int = 0
-    },
-    { .name = "", .description = "", .type = CONFIG_END }
-};
-
 const device_t pc98_86_internal_device = {
     .name          = "NEC PC-9821 (Yamaha YM2608)",
     .internal_name = "pc9821_sound",
@@ -1057,5 +1084,5 @@ const device_t pc98_86_internal_device = {
     .init          = pc98_86_init,
     .close         = pc98_86_close,
     .reset         = pc98_86_reset,
-    .config        = pc98_86_internal_config
+    .config        = NULL
 };

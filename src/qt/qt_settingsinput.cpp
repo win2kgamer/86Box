@@ -44,6 +44,22 @@ extern MainWindow *main_window;
 
 joystick_state_t      org_joystick_state[GAMEPORT_MAX][MAX_JOYSTICKS];
 
+const joystick_state_t *
+settings_input_axis_mapping(int type, int gameport_nr, int joystick_nr, int plat_nr)
+{
+    const joystick_state_t *cur = &joystick_state[gameport_nr][joystick_nr];
+    const joystick_state_t *org = &org_joystick_state[gameport_nr][joystick_nr];
+
+    /* Switching the joystick type away and back, with a pad dialog accepted
+       for the other type in between, still finds the mapping the
+       configuration had for this type. */
+    if ((cur->plat_joystick_nr == plat_nr) && (cur->axis_mapping_type == type))
+        return cur;
+    if ((org->plat_joystick_nr == plat_nr) && (org->axis_mapping_type == type))
+        return org;
+    return nullptr;
+}
+
 SettingsInput::SettingsInput(QWidget *parent)
     : QWidget(parent)
     , ui(new Ui::SettingsInput)
@@ -79,6 +95,16 @@ SettingsInput::SettingsInput(QWidget *parent)
 
 SettingsInput::~SettingsInput()
 {
+    /* A pad dialog accepted in a Settings dialog that was then not saved
+       must not leave its joystick type behind: the pad dialog would take
+       the slot's mapping for one of another type and show defaults. */
+    if (!joystickSaved) {
+        for (int i = 0; i < GAMEPORT_MAX; i++) {
+            for (int j = 0; j < MAX_JOYSTICKS; j++)
+                joystick_state[i][j].axis_mapping_type = org_joystick_state[i][j].axis_mapping_type;
+        }
+    }
+
     delete scJoystick0;
     delete scTablet;
 
@@ -160,6 +186,28 @@ SettingsInput::save(int soft)
     tablet_type   = ui->comboBoxTablet->currentData().toInt();
 
     joystick_type[0] = ui->comboBoxJoystick0->currentData().toInt();
+    joystickSaved    = true;
+
+    /* Each slot keeps the mapping it has for the saved type: the one
+       accepted in its pad dialog, or else the one it had when the Settings
+       dialog opened. A slot with neither (its mapping was made for another
+       type or host pad) takes the new type's defaults, as a configuration
+       without axis mappings does at startup. */
+    const uint32_t all_axes = (1u << joystick_get_axis_count(joystick_type[0])) - 1;
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        joystick_state_t       *state = &joystick_state[0][js];
+        const joystick_state_t *kept  = settings_input_axis_mapping(joystick_type[0], 0, js, state->plat_joystick_nr);
+
+        if (!state->plat_joystick_nr || (kept == state)) {
+            /* Nothing to do. */
+        } else if (kept) {
+            memcpy(state->axis_mapping, kept->axis_mapping, sizeof(state->axis_mapping));
+            state->axis_mapping_unset = kept->axis_mapping_unset;
+        } else
+            state->axis_mapping_unset = all_axes;
+        state->axis_mapping_type = joystick_type[0];
+    }
+    joystick_apply_default_axis_mapping();
 }
 
 void
@@ -186,6 +234,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
     int c           = 0;
     int has_int_kbd = !!machine_has_flags(machineId, MACHINE_KEYBOARD);
     int has_cga_pen = Settings::settings && Settings::settings->display && !!Settings::settings->display->isLightPenUsable();
+    int has_ega_pen = Settings::settings && Settings::settings->display && !!Settings::settings->display->isEgaLightPenUsable();
 
     Models::Batch keyboardRows(keyboardModel);
     for (const auto &keyboard : Models::Devices(keyboard_get_device, keyboard_get_internal_name, nullptr, 0)) {
@@ -264,6 +313,9 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if (!has_cga_pen && !strcmp(tablet_get_internal_name(i), "cga_lightpen"))
             continue;
 
+        if (!has_ega_pen && !strcmp(tablet_get_internal_name(i), "ega_lightpen"))
+            continue;
+
         const QString &name = tablet.name;
         int            row  = tabletRows.add(name, i);
 
@@ -285,10 +337,14 @@ SettingsInput::onCurrentMachineChanged(int machineId)
     selectedRow               = 0;
     Models::Batch joystickRows(joystickModel);
     while (joyName) {
-        int row = joystickRows.add(tr(joyName).toUtf8().data(), i);
-        scJoystick0->addDevice(nullptr, tr(joyName));
-        if (i == curJoystickType)
-            selectedRow = row - removeRows;
+        const device_t *usbDevice = joystick_get_usb_device(i);
+
+        if ((usbDevice == nullptr) || device_is_valid(usbDevice, machineId)) {
+            int row = joystickRows.add(tr(joyName).toUtf8().data(), i);
+            scJoystick0->addDevice(nullptr, tr(joyName));
+            if (i == curJoystickType)
+                selectedRow = row - removeRows;
+        }
 
         ++i;
         joyName = joystick_get_name(i);
@@ -363,38 +419,6 @@ SettingsInput::on_pushButtonConfigureTablet_clicked()
     tablet_config_changed |= DeviceConfig::ConfigureDevice(tablet_get_device(tabletId));
 }
 
-static int
-get_axis(JoystickConfiguration &jc, uint8_t gameport_nr, int joystick_nr, int axis)
-{
-    int axis_sel = jc.selectedAxis(axis);
-    int nr_axes  = plat_joystick_state[joystick_state[gameport_nr][joystick_nr].plat_joystick_nr - 1].nr_axes;
-
-    if (axis_sel < nr_axes)
-        return axis_sel;
-
-    axis_sel -= nr_axes;
-    if (axis_sel & 1)
-        return POV_Y | (axis_sel >> 1);
-    else
-        return POV_X | (axis_sel >> 1);
-}
-
-static int
-get_pov(JoystickConfiguration &jc, uint8_t gameport_nr, int joystick_nr, int pov)
-{
-    int pov_sel = jc.selectedPov(pov);
-    int nr_povs = plat_joystick_state[joystick_state[gameport_nr][joystick_nr].plat_joystick_nr - 1].nr_povs * 2;
-
-    if (pov_sel < nr_povs) {
-        if (pov_sel & 1)
-            return POV_Y | (pov_sel >> 1);
-        else
-            return POV_X | (pov_sel >> 1);
-    }
-
-    return pov_sel - nr_povs;
-}
-
 static void
 updateJoystickConfig(int type, uint8_t gameport_nr, int joystick_nr, QWidget *parent)
 {
@@ -421,14 +445,17 @@ updateJoystickConfig(int type, uint8_t gameport_nr, int joystick_nr, QWidget *pa
     }
     if (joystick_state[gameport_nr][joystick_nr].plat_joystick_nr) {
         for (int axis_nr = 0; axis_nr < joystick_get_axis_count(type); axis_nr++)
-            joystick_state[gameport_nr][joystick_nr].axis_mapping[axis_nr] = get_axis(jc, gameport_nr, joystick_nr, axis_nr);
+            joystick_state[gameport_nr][joystick_nr].axis_mapping[axis_nr] = jc.selectedAxis(axis_nr);
+        /* The mapping is now the one shown and accepted in the dialog. */
+        joystick_state[gameport_nr][joystick_nr].axis_mapping_unset = 0;
+        joystick_state[gameport_nr][joystick_nr].axis_mapping_type  = type;
 
         for (int button_nr = 0; button_nr < joystick_get_button_count(type); button_nr++)
             joystick_state[gameport_nr][joystick_nr].button_mapping[button_nr] = jc.selectedButton(button_nr);
 
         for (int pov_nr = 0; pov_nr < joystick_get_pov_count(type); pov_nr++) {
-            joystick_state[gameport_nr][joystick_nr].pov_mapping[pov_nr][0] = get_pov(jc, gameport_nr, joystick_nr, pov_nr * 2); // X Axis
-            joystick_state[gameport_nr][joystick_nr].pov_mapping[pov_nr][1] = get_pov(jc, gameport_nr, joystick_nr, pov_nr * 2 + 1); // Y Axis
+            joystick_state[gameport_nr][joystick_nr].pov_mapping[pov_nr][0] = jc.selectedPov(pov_nr * 2); // X Axis
+            joystick_state[gameport_nr][joystick_nr].pov_mapping[pov_nr][1] = jc.selectedPov(pov_nr * 2 + 1); // Y Axis
         }
     }
 }
